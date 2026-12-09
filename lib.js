@@ -17364,4 +17364,566 @@ function ep27Interactives(L) {
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
+/* Episode 31 — How does a straw work?
+   Staged in 3D ("How things work"): the scenes call the staging block below (EP31 3D STAGING), which poses two cached worlds
+   (the sunny street: Curie holds a glass of mango juice; the workshop: a big glass of juice with a clear bendy straw on the
+   turntable, Curie on her stool, and the try-at-home table with a cup of water by a little sink). Read docs/HTW3D.md and
+   docs/PIPELINE.md first. Asset: lib/htw/straw.js (kits.drink).
+
+   Coordinates: a 1920 x 1080 canvas. Keep anything important above y = 800: the caption box covers the bottom.
+   Everything is a pure function of time t: draw(ctx, t, Lt) must not keep state between frames (frames are rendered out of order).
+   Lt (lib/scenes.js L.tl): Lt.p, Lt.win, Lt.cwin, Lt.cafter, Lt.chunk, Lt.after, Lt.done, Lt.span (see ep30.js header). */
+(function (global) {
+  const L = global.LSC; const LSC = L; const { W, H, P, E, seg, clamp, lerp, circle, ellipse, text, roundRect } = L;
+  L.episodes = L.episodes || {};
+
+  // ==== EP31 3D STAGING: BEGIN ====
+  const TAU = Math.PI * 2, PI = Math.PI, L3 = L.three;
+  const C = { orange: '#FF8A1F', gold: '#FFC233', indigo: '#4338CA', green: '#34C759', blue: '#2E9BF5', mint: '#34E0C2', pink: '#FF4D8D', water: '#49AEFF' };
+  const io = (t, a, b) => seg(t, a, b, E.inOut);
+  const pulse = (t, a, d) => seg(t, a, a + 0.35, E.out) * (1 - seg(t, a + d - 0.35, a + d, E.inOut));   // 0 -> 1 -> 0 over [a, a + d]
+  // a move with a smooth start and stop: 0..1 over [a, b]; the speed ramps up over r1 seconds, stays constant, ramps down over r2
+  function glide(t, a, b, r1, r2) { const T = b - a; r1 = r1 == null ? Math.min(0.6, T * 0.3) : r1; r2 = r2 == null ? r1 : r2; const v = 1 / (T - (r1 + r2) / 2), u = clamp(t - a, 0, T); return u < r1 ? v * u * u / (2 * r1) : u < T - r2 ? v * (u - r1 / 2) : 1 - v * (T - u) * (T - u) / (2 * r2); }
+  const fold = (t, moves) => { let v = 0; for (const m of moves) { const k = glide(t, m[1], m[2], m[3], m[4]); if (k > 0) v = k >= 1 ? m[0] : v + (m[0] - v) * k; } return v; };
+  const lerp3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+
+  // ---------- 3D helpers (from Episode 30) ----------
+  const wpos = (T, o) => { const v = new T.Vector3(); o.getWorldPosition(v); return v; };
+  // Curie: pose() plus optional arm targets (world Vector3): the arm turns to the target and stretches a little to reach it
+  function poseCurie(T, c, o, t) {
+    c.visible = true; c.userData.pose(o, t + (o.dt || 0)); const A = c.userData.anchor; let upd = false;   // dt shifts her automatic blink away from key moments
+    A.handL.parent.rotation.x = o.backL || 0; A.handR.parent.rotation.x = o.backR || 0;
+    for (const [key, tgt, k0] of [['handL', o.aimL, o.aimLk], ['handR', o.aimR, o.aimRk]]) {
+      const hand = A[key], arm = hand.parent; arm.scale.set(1, 1, 1); hand.scale.set(1, 1, 1);
+      const k = tgt ? (k0 == null ? 1 : clamp(k0, 0, 1)) : 0; if (k <= 0) continue;
+      if (!upd) { c.updateMatrixWorld(true); upd = true; }
+      const v = tgt.clone(); arm.parent.worldToLocal(v); v.sub(arm.position); const d = v.length(), q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, -1, 0), v.normalize());
+      arm.quaternion.slerp(q, k); const st = lerp(1, clamp(d / 0.63, 0.7, o.stretch || 1.6), k); arm.scale.y = st; hand.scale.y = 1 / st;
+    }
+  }
+  function camFold(keys, t) { let s = keys[0].s; for (let i = 1; i < keys.length; i++) { const k = keys[i], p = k.d > 0 ? io(t, k.t, k.t + k.d) : (t >= k.t ? 1 : 0); if (p > 0) s = L3.mix(s, k.s, p); } return s; }
+  const between = (Lt, ids) => ids.some(id => Lt.t > Lt.start(id) && Lt.t < Lt.end(id));
+  // a step token beside its part in EVERY shot: placed in screen space at a fixed direction from the part's anchor, just outside
+  // the part, kept inside the frame (and above the captions), pulled towards the camera and scaled to one size on screen
+  function placeTok(w, tk, A, deg, rp, show, k) {
+    const cam = w.camera, th = Math.tan(cam.fov * PI / 360), rpx = (k || 1) * 0.2 * 1080 / (8.5 * 2 * th), a = deg * PI / 180, q = A.clone().applyMatrix4(cam.matrixWorldInverse), d = -q.z, ppu = 1080 / (2 * d * th), R = (rp * ppu + rpx + 14) / ppu;
+    const n = A.clone().project(cam), inFrame = clamp(Math.min(1 - Math.abs(n.x), 1 - n.y, n.y + 0.45) / 0.1, 0, 1);
+    q.x += R * Math.cos(a); q.y += R * Math.sin(a); const Pp = q.applyMatrix4(cam.matrixWorld).project(cam);
+    const mx = (rpx + 30) / 960, my = (rpx + 30) / 540; Pp.x = clamp(Pp.x, -1 + mx, 1 - mx); Pp.y = clamp(Pp.y, 1 - 2 * 790 / 1080 + my, 1 - my);
+    Pp.unproject(cam); Pp.sub(cam.position).multiplyScalar(0.55).add(cam.position); tk.position.copy(Pp);
+    tk.scale.setScalar((k || 1) * clamp(Pp.distanceTo(cam.position) / 8.5, 0.1, 1.6)); tk.userData.face(cam); tk.userData.show((show || 0) * inFrame);
+  }
+
+  // "My grown-up": a wooden peg-doll figure (a toy, like everything in Curie's world; no likeness of anybody), taller than Curie.
+  // pose({ x, y, z, ry, s, hop, rock, armL, armR, aimL, aimR, aimLk, aimRk }): aim* = world point the arm reaches to (it stretches a little).
+  function buildGrownUp(T) {
+    const g = new T.Group(), root = new T.Group(), U = g.userData; g.add(root);
+    const ph = (c, sh) => new T.MeshPhongMaterial({ color: c, specular: new T.Color('#fff6e8').multiplyScalar(0.3), shininess: sh || 40, emissive: new T.Color(c).multiplyScalar(0.1) });
+    const coat = ph('#2BA8A0'), wood = ph('#F3D3AC'), scarf = ph('#FFC233'), ink = ph('#2B2D42', 80), cheek = ph('#F7A6A0', 10), white = ph('#FFF7E8');
+    const m = (geo, mat, x, y, z) => { const o = new T.Mesh(geo, mat); o.position.set(x || 0, y || 0, z || 0); o.castShadow = true; o.receiveShadow = true; root.add(o); return o; };
+    m(new T.LatheGeometry([[0, 0], [0.74, 0], [0.8, 0.1], [0.79, 0.5], [0.68, 1.3], [0.57, 1.95], [0.44, 2.2], [0.3, 2.32], [0, 2.32]].map(p => new T.Vector2(p[0], p[1])), 36), coat);
+    m(new T.CylinderGeometry(0.805, 0.805, 0.16, 36), white, 0, 0.3, 0);
+    m(new T.SphereGeometry(0.62, 32, 24), wood, 0, 2.86, 0); const sc = m(new T.TorusGeometry(0.4, 0.13, 12, 32), scarf, 0, 2.3, 0); sc.rotation.x = PI / 2;
+    for (const sx of [-1, 1]) { m(new T.SphereGeometry(0.062, 16, 12), ink, sx * 0.2, 2.95, 0.562); const ck = m(new T.SphereGeometry(0.1, 16, 12), cheek, sx * 0.37, 2.77, 0.47); ck.scale.set(1, 0.7, 0.4); }
+    const sm = m(new T.TorusGeometry(0.15, 0.027, 8, 20, PI), ink, 0, 2.78, 0.585); sm.rotation.z = PI; sm.rotation.x = 0.12;
+    for (const y of [1.25, 1.65]) m(new T.SphereGeometry(0.065, 12, 10), white, 0, y, 0.73 - (y - 0.5) * 0.14);
+    const arms = {}; for (const sx of [-1, 1]) { const arm = new T.Group(); arm.position.set(sx * 0.6, 1.92, 0); root.add(arm);
+      const up = new T.Mesh(new T.CapsuleGeometry(0.115, 0.62, 6, 12), coat); up.position.y = -0.42; up.castShadow = true; arm.add(up);
+      const hand = new T.Mesh(new T.SphereGeometry(0.17, 18, 14), wood); hand.position.y = -0.9; hand.castShadow = true; arm.add(hand); arms[sx] = arm; arm.userData.hand = hand; }
+    U.anchor = { handL: arms[1].userData.hand, handR: arms[-1].userData.hand, top: (() => { const o = new T.Object3D(); o.position.y = 3.5; root.add(o); return o; })() };
+    U.pose = function (o) {
+      g.visible = true; g.position.set(o.x || 0, (o.y || 0) + (o.hop || 0), o.z || 0); g.rotation.set(0, o.ry || 0, 0); g.scale.setScalar(o.s || 1); root.rotation.z = o.rock || 0;
+      arms[-1].quaternion.setFromEuler(new T.Euler(0, 0, -0.42 - (o.armR || 0))); arms[1].quaternion.setFromEuler(new T.Euler(0, 0, 0.42 + (o.armL || 0)));
+      for (const [sx, tgt, k0] of [[1, o.aimL, o.aimLk], [-1, o.aimR, o.aimRk]]) { const arm = arms[sx], hand = arm.userData.hand; arm.scale.set(1, 1, 1); hand.scale.set(1, 1, 1); const k = tgt ? (k0 == null ? 1 : clamp(k0, 0, 1)) : 0; if (k <= 0) continue;
+        g.updateMatrixWorld(true); const v = tgt.clone(); root.worldToLocal(v); v.sub(arm.position); const d = v.length(); arm.quaternion.slerp(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, -1, 0), v.normalize()), k);
+        const st = lerp(1, clamp(d / 0.9, 0.6, 2.4), k); arm.scale.y = st; hand.scale.y = 1 / st; }
+    };
+    U.pose({}); return g;
+  }
+
+
+  // ---------- 2D overlay helpers (from Episode 30) ----------
+  // a friendly label with a leader line to (tx, ty)
+  function label(ctx, str, x, y, tx, ty, p, o) {
+    if (p <= 0) return; o = o || {}; const size = o.size || 54, s = E.outBack(clamp(p, 0, 1));
+    ctx.save(); ctx.font = `700 ${size}px Fredoka`; const w = ctx.measureText(str).width + size * 1.1, h = size * 1.55;
+    if (o.keepIn) { x = clamp(x, w * 0.56 + 40, W - w * 0.56 - 40); y = clamp(y, h * 0.56 + 40, 800 - h * 0.56); }
+    for (const q of tx != null ? [[tx, ty]].concat(o.t2 ? [o.t2] : []) : []) { const a = Math.atan2(q[1] - y, q[0] - x), ex = q[0] - Math.cos(a) * (o.gap || 16), ey = q[1] - Math.sin(a) * (o.gap || 16); ctx.globalAlpha = clamp(p * 1.5, 0, 1); ctx.lineCap = 'round';
+      ctx.strokeStyle = P.ink; ctx.lineWidth = 13; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke(); ctx.strokeStyle = o.bg || P.white; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+      circle(ctx, ex, ey, 11, o.bg || P.white, P.ink, 5); ctx.globalAlpha = 1; }
+    ctx.translate(x, y); ctx.scale(s, s); ctx.rotate(o.rot || 0); ctx.fillStyle = o.bg || P.white; roundRect(ctx, -w / 2, -h / 2, w, h, h / 2); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.stroke();
+    text(ctx, str, 0, 3, { size, weight: 700, color: o.color || P.ink }); ctx.restore();
+  }
+  // a screen-space arrow with a dark outline
+  function arrow2(ctx, x1, y1, x2, y2, color, lw, p) {
+    if (p <= 0) return; const k = clamp(p, 0, 1), ex = lerp(x1, x2, k), ey = lerp(y1, y2, k), a = Math.atan2(y2 - y1, x2 - x1), hd = lw * 2.4;
+    const path = () => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(ex - Math.cos(a) * hd * 0.6, ey - Math.sin(a) * hd * 0.6); ctx.stroke(); ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex - Math.cos(a - 0.5) * hd, ey - Math.sin(a - 0.5) * hd); ctx.lineTo(ex - Math.cos(a + 0.5) * hd, ey - Math.sin(a + 0.5) * hd); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+    ctx.save(); ctx.globalAlpha = clamp(p * 3, 0, 1); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = P.ink; ctx.fillStyle = P.ink; ctx.lineWidth = lw + 10; path(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lw; path(); ctx.restore();
+  }
+  // "like a flower opening": a card with a flower whose 8 petals open (k 0..1), like the 8 ribs
+  const logoAt = (ctx, x, y, s, p, t) => { if (p <= 0) return; ctx.save(); ctx.translate(x, y); ctx.scale(p, p); L.logo(ctx, 0, 0, s, t); ctx.restore(); };
+  const pill = (ctx, phrase, x, y, pp, size) => { if (pp <= 0) return; ctx.save(); ctx.translate(x, y); ctx.scale(pp, pp); ctx.fillStyle = P.white; ctx.font = `700 ${size}px Fredoka`; const ww = ctx.measureText(phrase).width + 100; roundRect(ctx, -ww / 2, -size, ww, size * 2, 40); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 8; ctx.stroke(); text(ctx, phrase, 0, 4, { size, weight: 700, color: P.ink }); ctx.restore(); };
+
+  // ---------- word times inside a chunk (seconds after the chunk starts), measured on the narration
+  const WD = { tube: 0.0, air: 0.95, sip: 1.85, push: 2.75 };
+
+  // ---------- dimensions
+  const DS = 1.5;                                   // the big drink on the workshop turntable is 1.5 x
+  const GL = { R: 0.6, H: 1.55, fill: 1.1, sx: -0.28, sz: 0.05, top: 2.0, sr: 0.085, holeF: 0.9 };
+  const STOOL = { h: 1.5, x: -2.25, z: 0.55, ry: 0.95 };
+  const SIP = { x: STOOL.x, z: STOOL.z, ry: STOOL.ry, back: 0.32 };   // Curie on the stool; lean 1 = lips on the straw
+  const CS = { x: -0.6, y: 0.16, z: -2.8 };          // Curie's spot on the pavement
+  const HG = { x: 0, y: 0.5, z: 1.28, R: 0.25, H: 0.5, fill: 0.36, top: 0.66 };   // the glass she holds in the street (her own frame)
+  const BD = { side: 0.7, sideR: 0.4, cx: 1.55, cz: -0.75, ctop: 1.05, cw: 1.7, cd: 1.0 };   // the little side table (cup) and the kitchen counter with the sink   // try-at-home table
+  const CU = { R: 0.22, H: 0.5, fill: 0.36, top: 0.8, sr: 0.05, lx: -0.55, lz: 1.45 };   // the cup of water and the straight straw
+  const CB = { x: -0.35, z: 0.2, ry: -0.2 };
+  const CUPW = { x: CB.x + Math.cos(CB.ry) * CU.lx + Math.sin(CB.ry) * CU.lz, z: CB.z - Math.sin(CB.ry) * CU.lx + Math.cos(CB.ry) * CU.lz };   // the cup in the world        // Curie beside the table
+
+  // ---------- times
+  function T31(Lt) {
+    const c = (id, w) => Lt.chunk(id, w);
+    return { tq: c('q', 'how does a straw'), hot: c('s1', "it's a hot"), mango: c('s1', 'mmm'), put: c('s1', 'i put in my straw'), sip: c('s1', 'and sip'), slurp: c('s1', 'slurp'), upc: c('s1', 'up comes the juice'),
+      climb: c('s2', "but juice can't climb"), legs: c('s2', 'it has no legs'), what: c('s2', 'so what pushes'), find: c('s2', "let's find out"), shop: c('s2', 'in my workshop'),
+      gog: c('look', 'peek-inside'), lookS: c('look', "let's look at"), sbs: c('look', 'step by step'),
+      c1: c('e1', 'step one'), tube: c('e1', 'a straw is a long'), comes: c('e1', 'the juice comes in'), high: c('e1', 'just as high'),
+      c2: c('e2', 'step two'), air: c('e2', 'all around us'), cant: c('e2', "we can't see it"), pushes: c('e2', 'but air pushes'),
+      c3: c('e3', 'step three'), sipS: c('e3', 'when i sip'), less: c('e3', 'now there is less'), pon: c('e3', 'pushing on the juice'),
+      c4: c('e4', 'step four'), harder: c('e4', 'now the air outside'), down: c('e4', 'it pushes down'), upS: c('e4', 'and the juice goes up'),
+      pull: c('wow', "so i don't pull"), than: c('e4', 'pushes harder than'), pushIt: c('wow', 'the air pushes it up'), call: c('wow', 'scientists call'), press: c('wow', 'air pressure'),
+      rc: Lt.start('recap'), rup: c('recap', 'up comes the juice'),
+      ts: Lt.start('test'), whatif: c('test', 'what if'), r0: Lt.start('result'), justAir: c('result', 'just air'), sneaks: c('result', 'air sneaks'), wont: c('result', "so the juice won't"), cover: c('result', 'i cover the hole'), again: c('result', 'and up comes'),
+      say: Lt.start('sayit'), s1: Lt.chunkN('sayit', 1), s2: Lt.chunkN('sayit', 2),
+      home: Lt.start('try1'), ask: c('try1', 'ask a grown-up'), cupW: c('try1', 'and a cup of water'),
+      dip: Lt.start('try2'), finger: c('try2', 'put your finger'), lift: c('try2', 'and lift it out'), stays: c('try2', 'the water stays'), off: c('try2', 'now take your finger'),
+      bye: Lt.start('bye'), rem: c('bye', 'remember'), know: c('bye', 'now you know'), see: c('bye', 'see you next'), byeb: c('bye', 'bye-bye') };
+  }
+
+  // ---------- builders
+  const ph = (T, c, sh, o) => new T.MeshPhongMaterial(Object.assign({ color: c, specular: new T.Color('#fff6e8').multiplyScalar(0.25), shininess: sh || 30, emissive: new T.Color(c).multiplyScalar(0.09) }, o || {}));
+  const mk = (T, p, geo, mat, x, y, z) => { const o = new T.Mesh(geo, mat); o.position.set(x || 0, y || 0, z || 0); o.castShadow = true; o.receiveShadow = true; p.add(o); return o; };
+  // Curie's lips in her own frame (pose at the origin, no bounce): the straws end there
+  function mouthLocal(T, L3) { const c = L3.kits.curie(T, L3, { eyes: 0.85 }); c.userData.pose({ bob: 0 }, 0); c.updateMatrixWorld(true); const v = new T.Vector3(); c.userData.anchor.mouth.getWorldPosition(v); v.z -= 0.05; return v; }
+  function sipPos(lean) { const k = SIP.back * (1 - lean); return { x: SIP.x - Math.sin(SIP.ry) * k, z: SIP.z - Math.cos(SIP.ry) * k }; }
+
+  function buildStreet(T) {
+    const w = L3.kits.street(T, L3), K = L3.kits;
+    w.curie = K.curie(T, L3, { eyes: 0.85 }); w.scene.add(w.curie);
+    const m = mouthLocal(T, L3);
+    w.drink = K.drink(T, L3, { R: HG.R, H: HG.H, fill: HG.fill, top: HG.top, sx: 0, sz: -0.1, sr: 0.045, tip: [m.x - HG.x, m.y - HG.y, m.z - HG.z], air: 0, airIn: 0 });
+    w.drink.position.set(HG.x, HG.y, HG.z); w.curie.add(w.drink);   // she holds the glass: it is part of her group
+    return w;
+  }
+  function buildStool(T) {
+    const g = new T.Group(), st = (h, wd, dp, z) => { mk(T, g, new T.BoxGeometry(wd, 0.16, dp), ph(T, '#E8323C', 60), 0, h - 0.08, z); for (const sx of [-1, 1]) for (const sz of [-1, 1]) mk(T, g, new T.BoxGeometry(0.16, h - 0.16, 0.16), ph(T, '#B8242C', 40), sx * (wd / 2 - 0.15), (h - 0.16) / 2, z + sz * (dp / 2 - 0.15)); };
+    st(STOOL.h, 1.3, 1.2, 0); st(STOOL.h / 2, 1.3, 0.7, 0.95); return g;
+  }
+  function buildShop(T) {
+    const w = L3.kits.workshop(T, L3), K = L3.kits;
+    w.curie = K.curie(T, L3, { eyes: 0.85 }); w.scene.add(w.curie);
+    // the straw's mouth end: where her lips are when she sits on the stool and leans in (lean 1)
+    const m = mouthLocal(T, L3), sp = sipPos(1), a = SIP.ry, wx = sp.x + Math.cos(a) * m.x + Math.sin(a) * m.z, wz = sp.z - Math.sin(a) * m.x + Math.cos(a) * m.z, wy = w.floorY + STOOL.h + m.y;
+    w.drink = K.drink(T, L3, { R: GL.R, H: GL.H, fill: GL.fill, sx: GL.sx, sz: GL.sz, top: GL.top, sr: GL.sr, holeF: GL.holeF, tip: [wx / DS, (wy - w.floorY) / DS, wz / DS] });
+    w.drink.scale.setScalar(DS); w.drink.position.set(0, w.floorY, 0); w.scene.add(w.drink);
+    w.stool = buildStool(T); w.stool.position.set(STOOL.x, w.floorY, STOOL.z); w.stool.rotation.y = STOOL.ry - PI / 2; w.scene.add(w.stool);
+    w.fx = { tok: [K.token(T, L3, 1, C.pink, 0.2), K.token(T, L3, 2, C.blue, 0.2), K.token(T, L3, 3, C.orange, 0.2), K.token(T, L3, 4, C.green, 0.2)] }; for (const k of w.fx.tok) w.scene.add(k);
+    // ---- the try-at-home table: a cup of water, a straight straw and a little sink
+    const g = w.bench = new T.Group(); g.position.y = w.floorY; w.scene.add(g);
+    // the little side table beside Curie (the cup stands on it)
+    mk(T, g, new T.CylinderGeometry(BD.sideR, BD.sideR, 0.1, 40), ph(T, '#E9B872', 20), CUPW.x, BD.side - 0.05, CUPW.z); mk(T, g, new T.CylinderGeometry(0.07, 0.09, BD.side - 0.1, 16), ph(T, '#C98F4E', 20), CUPW.x, (BD.side - 0.1) / 2, CUPW.z); mk(T, g, new T.CylinderGeometry(0.3, 0.34, 0.06, 28), ph(T, '#C98F4E', 20), CUPW.x, 0.03, CUPW.z);
+    // the kitchen counter with a little sink and a tap, behind on the right
+    mk(T, g, new T.BoxGeometry(BD.cw, BD.ctop - 0.06, BD.cd), ph(T, '#BFE3F2', 30), BD.cx, (BD.ctop - 0.06) / 2, BD.cz); mk(T, g, new T.BoxGeometry(BD.cw + 0.1, 0.1, BD.cd + 0.1), ph(T, '#F4F1EA', 40), BD.cx, BD.ctop - 0.05, BD.cz);
+    const sink = new T.Group(); sink.position.set(BD.cx, BD.ctop, BD.cz); g.add(sink); const steel = ph(T, '#C9D1DC', 90, { emissive: '#3a4250', emissiveIntensity: 0.2 });
+    for (const [x, z, wd, dp] of [[0, 0.32, 0.9, 0.07], [0, -0.32, 0.9, 0.07], [0.42, 0, 0.07, 0.7], [-0.42, 0, 0.07, 0.7]]) mk(T, sink, new T.BoxGeometry(wd, 0.06, dp), steel, x, 0.03, z);
+    mk(T, sink, new T.BoxGeometry(0.78, 0.015, 0.58), ph(T, '#7E8A9C', 60), 0, 0.008, 0).castShadow = false;
+    mk(T, sink, new T.CylinderGeometry(0.045, 0.045, 0.5, 14), steel, 0, 0.25, -0.4); const spout = mk(T, sink, new T.CylinderGeometry(0.04, 0.04, 0.3, 14), steel, 0, 0.48, -0.27); spout.rotation.x = PI / 2;
+    mk(T, sink, new T.SphereGeometry(0.065, 14, 10), ph(T, '#2E9BF5', 60), 0, 0.55, -0.4);
+    w.cup = K.drink(T, L3, { water: true, R: CU.R, H: CU.H, fill: CU.fill, top: CU.top, sr: CU.sr, sx: 0, sz: 0, air: 0, airIn: 0, holeY: 0.8 }); w.cup.position.set(CUPW.x, BD.side, CUPW.z); g.add(w.cup);
+    const waterM = new T.MeshPhongMaterial({ color: '#5DB8FF', specular: '#ffffff', shininess: 160, emissive: '#1D6FD1', emissiveIntensity: 0.35, transparent: true, opacity: 0.9 });
+    w.drops = []; for (let i = 0; i < 4; i++) { const d = mk(T, g, new T.SphereGeometry(0.045, 12, 8), waterM); d.castShadow = false; w.drops.push(d); }
+    w.gu = buildGrownUp(T); g.add(w.gu);
+    return w;
+  }
+
+  // ---------- state of the workshop drink and Curie, from the times (pure)
+  function kinShop(Lt) {
+    const t = Lt.t, S = T31(Lt), rest = 0, D = {};
+    // straw: lifted above the glass at the start, lowered in on "a straw is a long tube ... open at both ends"
+    D.strawY = 1.25 * (1 - glide(t, S.tube + 1.6, S.comes - 0.1, 0.3, 0.3));
+    // lean (lips on the straw) and sipping (0..1): e3..e4..wow, recap "sip... push! up comes", result, sayit, bye
+    const rcSip = S.rc + WD.sip, rcPush = S.rc + WD.push;
+    D.lean = Math.max(io(t, S.sipS - 0.2, S.sipS + 0.5) * (1 - io(t, S.press + 1.2, S.rc - 0.3)), io(t, rcSip - 0.35, rcSip + 0.05) * (1 - io(t, Lt.end('recap') + 0.2, S.ts + 0.4)),
+      io(t, S.r0 - 0.4, S.r0) * (1 - io(t, Lt.end('result') + 0.3, S.say - 0.1)), io(t, S.s1 - 0.3, S.s1 + 0.1), io(t, S.rem + 0.2, S.rem + 0.6) * (1 - io(t, S.see - 0.1, S.see + 0.3)));
+    if (t >= S.home - 0.3 && t < S.bye - 0.4) D.lean = 0;
+    D.sip = Math.max(io(t, S.sipS + 0.4, S.sipS + 0.9) * (1 - io(t, S.press + 1.0, S.press + 1.4)), io(t, rcSip, rcSip + 0.3) * (1 - io(t, Lt.end('recap') + 0.1, Lt.end('recap') + 0.4)),
+      io(t, S.r0, S.r0 + 0.3) * (1 - io(t, Lt.end('result') + 0.2, Lt.end('result') + 0.5)), io(t, S.s1 - 0.1, S.s1 + 0.2) * (1 - io(t, Lt.end('sayit') + 0.5, Lt.end('sayit') + 0.9)), io(t, S.rem + 0.5, S.rem + 0.8) * (1 - io(t, S.see - 0.3, S.see)));
+    // the drink in the straw: rest level, then up to the mouth while she sips (and the hole is not open)
+    const covered = io(t, S.cover + 0.3, S.cover + 0.8), leaky = t > S.whatif - 0.5 && t < S.say - 0.2 ? (1 - covered) : 0;
+    const climb = Math.max(io(t, S.upS + 0.1, S.upS + 1.6) * (1 - io(t, S.press + 1.0, S.press + 1.5)), io(t, rcPush + 0.1, S.rup + 0.6) * (1 - io(t, Lt.end('recap') + 0.1, Lt.end('recap') + 0.5)),
+      io(t, S.again + 0.1, S.again + 1.0) * (1 - io(t, Lt.end('result') + 0.2, Lt.end('result') + 0.6)), io(t, S.s1 + 0.6, S.s1 + 1.6) * (1 - io(t, Lt.end('sayit') + 0.5, Lt.end('sayit') + 1.0)), io(t, S.rem + 1.0, S.rem + 1.9) * (1 - io(t, S.see - 0.3, S.see + 0.2)));
+    D.fill = io(t, S.comes + 0.2, S.comes + 1.4);                         // the juice comes in at the bottom (when the straw is in)
+    D.climb = climb; D.leakWiggle = leaky * D.sip * 0.06 * (0.5 + 0.5 * Math.sin(t * 7));
+    D.airIn = 1 - 0.7 * Math.max(io(t, S.less - 0.1, S.less + 0.6) * (1 - io(t, S.press + 1.0, S.press + 1.5)), D.sip * (t > S.rc ? 1 : 0) * (1 - leaky));
+    D.air = Math.max(io(t, S.air + 0.1, S.air + 0.8) * (1 - io(t, S.ts - 0.6, S.ts - 0.1)), io(t, S.r0 - 0.1, S.r0 + 0.4) * (1 - io(t, S.say - 0.5, S.say - 0.1)), io(t, S.rc + WD.air - 0.1, S.rc + WD.air + 0.3));
+    if (t > Lt.end('recap') + 0.5 && t < S.r0 - 0.1) D.air = 0;
+    D.push = Math.max(0.5 * io(t, S.pushes + 0.5, S.pushes + 1.1), io(t, S.harder + 0.1, S.harder + 0.6)) * (1 - io(t, S.press + 1.2, S.press + 1.6));
+    D.push = Math.max(D.push, io(t, rcPush - 0.1, rcPush + 0.3) * (1 - io(t, Lt.end('recap') + 0.1, Lt.end('recap') + 0.4)), io(t, S.again, S.again + 0.4) * (1 - io(t, Lt.end('result'), Lt.end('result') + 0.4)), io(t, S.s1 + 0.3, S.s1 + 0.7) * (1 - io(t, Lt.end('sayit') + 0.5, Lt.end('sayit') + 0.9)));
+    D.pushK = 1;   // the outside push never changes: the push inside the straw gets weaker (pushIn)
+    D.up = Math.max(io(t, S.upS + 0.2, S.upS + 0.7) * (1 - io(t, S.press + 1.0, S.press + 1.4)), io(t, S.pushIt, S.pushIt + 0.4) * (1 - io(t, S.call + 0.2, S.call + 0.6)), io(t, S.rup, S.rup + 0.4) * (1 - io(t, Lt.end('recap') + 0.1, Lt.end('recap') + 0.4)));
+    D.hole = io(t, S.whatif + 0.6, S.whatif + 1.2) * (1 - io(t, S.say - 0.5, S.say - 0.1));
+    D.leak = leaky * D.sip; D.covered = covered * (t < S.say - 0.3 ? 1 : 0);
+    D.flow = Math.max(io(t, S.upS + 0.2, S.upS + 0.5) * (1 - io(t, S.press + 1.0, S.press + 1.3)), climb > 0.9 ? 1 : 0) * (t > S.rc - 0.5 && t < S.rc + 2 ? 0 : 1);
+    D.glow = pulse(t, S.tube + 0.1, 2.6) + pulse(t, S.rc, 0.9);
+    D.level = GL.fill - 0.05 * io(t, S.upS + 0.5, S.upS + 3.0);
+    return { S, D };
+  }
+  // the drink's set() arguments from D
+  function drinkSet(w, D, t) {
+    const I = w.drink.userData.info, rest = I.frac(D.level == null ? GL.fill : D.level), hi = D.fill == null ? rest : rest * D.fill;
+    return { t, level: D.level, strawPos: [GL.sx, D.strawY || 0, GL.sz], lo: 0, hi: Math.min(1, hi + (1 - hi) * (D.climb || 0) + (D.leakWiggle || 0)), flow: D.flow || 0, air: D.air || 0, airIn: D.airIn == null ? 1 : D.airIn,
+      push: D.push || 0, pushK: D.pushK || 1, pushIn: (D.push || 0) * (D.airIn == null ? 1 : D.airIn) * (1 - (D.climb || 0)), up: D.up || 0, hole: D.hole || 0, leak: D.leak || 0, glow: clamp(D.glow || 0, 0, 1), ghost: D.ghost || 0 };
+  }
+  // Curie on the stool: lean 0..1 brings her lips to the straw
+  function curieStool(D, o) { const sp = sipPos(D.lean || 0); return Object.assign({ x: sp.x, y: 0.15 + STOOL.h, z: sp.z, ry: SIP.ry, s: 1, bob: 0.2 * (1 - (D.lean || 0)), mood: (D.sip || 0) > 0.3 ? 'happy' : 'talk', armL: 0.3, armR: 0.3, dt: 0.9 }, o || {}); }
+
+  // ---------- posing
+  function poseStreet(w, Lt, st) {
+    const T = global.THREE, t = Lt.t; w.aimSun(CS.x, 1.2, CS.z, 5);
+    poseCurie(T, w.curie, st.curie, t); w.curie.updateMatrixWorld(true);
+    // her hands hold the glass
+    w.drink.userData.set(st.drink); w.drink.updateMatrixWorld(true);
+    const A = w.drink.userData.anchor, gL = new T.Vector3(HG.R + 0.08, 0.28, 0).applyMatrix4(w.drink.matrixWorld), gR = new T.Vector3(-HG.R - 0.08, 0.28, 0).applyMatrix4(w.drink.matrixWorld);
+    poseCurie(T, w.curie, Object.assign({}, st.curie, { aimL: gL, aimR: gR, stretch: 1.8 }), t); w.curie.updateMatrixWorld(true);
+    L3.shoot(w, st.shot); w.camera.updateMatrixWorld(true);
+    const ca = w.curie.userData.anchor; st.A = { top: L3.at(w, ca.top), mouth: L3.at(w, ca.mouth), tip: L3.at(w, A.tip), straw: L3.at(w, A.strawMid), glass: L3.at(w, A.glassMid), surface: L3.at(w, A.surface) };
+  }
+  function poseShop(w, Lt, st) {
+    const T = global.THREE, t = Lt.t; w.upper.visible = st.upper !== false; w.turntable.rotation.y = 0; for (const tk of w.fx.tok) tk.userData.show(0);
+    const bench = !!st.bench; w.bench.visible = bench; w.gu.visible = bench; w.drink.visible = !bench; w.stool.visible = !bench;
+    if (!bench) w.drink.userData.set(st.drink); w.drink.updateMatrixWorld(true);
+    if (bench) { w.cup.userData.set(st.cup); w.cup.updateMatrixWorld(true); if (st.gu) w.gu.userData.pose(st.gu);
+      w.drops.forEach((d, i) => { const q = st.drops && st.drops[i]; d.visible = !!q; if (q) d.position.set(q[0], q[1], q[2]); }); }
+    const cp = typeof st.curie === 'function' ? st.curie(T, w) : st.curie; if (cp) poseCurie(T, w.curie, cp, t); else w.curie.visible = false;
+    L3.shoot(w, st.shot); w.camera.updateMatrixWorld(true);
+    const A = w.drink.userData.anchor, ca = w.curie.userData.anchor, at = o => L3.at(w, o);
+    if (st.tok) { const TK = [[A.bottom, 200, 0.2], [A.surface, 20, 0.25], [A.top, 40, 0.15], [A.glassMid, 200, 0.62]];
+      TK.forEach((q, i) => placeTok(w, w.fx.tok[i], wpos(T, q[0]), (st.tokDir && st.tokDir[i] != null) ? st.tokDir[i] : q[1], q[2] * DS, st.tok[i] || 0, st.tokK || 1)); }
+    st.A = { top: at(ca.top), mouth: at(ca.mouth), handR: at(ca.handR), tip: at(A.tip), stop: at(A.top), bottom: at(A.bottom), straw: at(A.strawMid), hole: at(A.hole), surface: at(A.surface), rim: at(A.rim), glass: at(A.glassMid) };
+    if (bench) { const B = w.cup.userData.anchor; st.A.b = { top: at(B.top), bottom: at(B.bottom), cup: at(B.glassMid), gu: at(w.gu.userData.anchor.top) }; }
+  }
+
+  // =====================================================================================================================
+  // STREET: hello + q + s1 + s2. Curie holds a glass of mango juice on the pavement.
+  const rs = (p, l, fov) => ({ p: [CS.x + p[0], p[1], CS.z + p[2]], l: [CS.x + l[0], l[1], CS.z + l[2]], fov });
+  const SS = { hello: rs([1.2, 2.0, 9.6], [0.55, 1.75, 0], 32), hello2: rs([1.0, 1.95, 8.6], [0.5, 1.7, 0], 32), glass: rs([0.9, 1.75, 5.6], [0.15, 1.3, 0.8], 30), how: rs([0.5, 2.1, 8.4], [0.25, 1.7, 0.3], 32) };
+  function stStreet(Lt) {
+    const t = Lt.t, S = T31(Lt), s1 = Lt.start('s1'), wv = pulse(t, Lt.start('hello'), 2.0), cheer = Lt.cwin('hello', 'welcome', 0.5, E.inOut, 0.9);
+    const dropIn = glide(t, S.put + 0.2, S.put + 1.1, 0.25, 0.3), sip = io(t, S.sip + 0.2, S.sip + 0.6) * (1 - io(t, S.upc + 1.6, S.upc + 2.0)), climb = io(t, S.slurp - 0.3, S.slurp + 0.7) * (1 - io(t, S.upc + 1.6, S.upc + 2.2));
+    const lift = 0.06 * sip, away = io(t, S.shop, S.shop + 0.4), wowF = pulse(t, S.slurp, 1.0) > 0.5;
+    const D = { t, level: HG.fill, straw: E.outBack(clamp((t - (S.put - 0.25)) / 0.35, 0, 1)), strawPos: [0, 0.75 * (1 - dropIn), -0.1], lo: 0, flow: climb > 0.9 ? 1 : 0, air: 0 };
+    return { S, world: 'street', away,
+      drink: (I => Object.assign(D, { hi: (dropIn < 1 ? 0 : I) + (1 - I) * climb }))(0.33),
+      shot: camFold([{ s: SS.hello }, { t: Lt.start('hello') - 0.5, d: Lt.end('q') - Lt.start('hello') + 0.6, s: SS.hello2 }, { t: S.put - 0.6, d: 1.4, s: SS.glass }, { t: S.climb - 0.4, d: 1.8, s: SS.how }], t),
+      curie: { x: CS.x, y: CS.y, z: CS.z, ry: 0.35, s: 1, bob: 0.25, mood: wowF ? 'wow' : t > S.legs && t < S.what - 0.2 ? 'wink' : (sip > 0.5 ? 'happy' : between(Lt, ['hello', 'q', 's1', 's2']) ? 'talk' : 'happy'), dt: 0.9,
+        lookX: 0.25 * pulse(t, S.tq, 2.0), lookY: -0.35 * io(t, S.put - 0.2, S.put + 0.3) * (1 - io(t, S.slurp, S.slurp + 0.4)) + 0.3 * pulse(t, S.what, 1.6), bulb: 0.5 + 0.4 * cheer + 0.5 * away + 0.4 * wowF, squash: -0.1 * pulse(t, S.slurp, 0.6) + 0.04 * sip } };
+  }
+  function sceneStreet(ctx, t, Lt) {
+    const st = stStreet(Lt), S = st.S, s1 = Lt.start('s1');
+    const w = L3.frame(ctx, 'ep31:street', buildStreet, w => poseStreet(w, Lt, st)); if (!w) return; const A = st.A;
+    logoAt(ctx, 1480, 260, 0.8, Lt.cwin('hello', 'welcome', 0.7, E.outBack, 0.6) * (1 - Lt.win('q', -0.4, 0.3)), t);
+    L.sticker(ctx, "Today's big question", 1300, 130, Lt.win('q', 0.1, 0.5) * (1 - seg(t, s1 - 0.6, s1 - 0.3)), { bg: P.white, size: 64, rot: -0.02 });
+    L.sticker(ctx, 'How?', 1480, 340, seg(t, S.tq + 0.5, S.tq + 1.0) * (1 - seg(t, s1 - 0.6, s1 - 0.3)), { bg: P.sun, size: 110, rot: 0.06 });
+    L.sun(ctx, 1700, 170, 80 * pulse(t, S.hot + 0.1, S.mango - S.hot + 0.2), t);
+    label(ctx, 'mango juice', 1450, 300, A.glass.x + 60, A.glass.y, pulse(t, S.mango + 0.5, S.put - S.mango - 0.3), { bg: '#FFD9A0', size: 64, keepIn: true });
+    label(ctx, 'straw', 1400, 260, A.straw.x + 30, A.straw.y, pulse(t, S.put + 0.4, S.sip - S.put + 0.2), { bg: '#FFC9DE', size: 64, keepIn: true });
+    L.sticker(ctx, 'Slurp!', 1420, 220, pulse(t, S.slurp - 0.05, S.climb - S.slurp - 0.3), { bg: P.sun, size: 110, rot: 0.05 });
+    { const up = pulse(t, S.upc, S.climb - S.upc - 0.2); arrow2(ctx, A.straw.x + 150, A.straw.y + 140, A.straw.x + 150, A.straw.y - 120, C.green, 24, up); label(ctx, 'up!', A.straw.x + 280, A.straw.y, null, null, up, { bg: '#C9F7D5', size: 70, keepIn: true }); }
+    L.sticker(ctx, 'It has no legs!', 1380, 210, pulse(t, S.legs, S.what - S.legs), { bg: P.white, size: 76, rot: -0.03 });
+    { const q = pulse(t, S.what, S.find - S.what); L.sticker(ctx, 'What pushes it up?', 1350, 200, q, { bg: P.white, size: 70, rot: -0.02 }); L.questionMark(ctx, 1600, 430, 0.9 * q, t, P.red); }
+    L.sticker(ctx, 'To the workshop!', 1350, 200, st.away, { bg: P.green, color: P.white, size: 76, rot: -0.03 });
+  }
+
+  // =====================================================================================================================
+  // WORKSHOP: look .. recap. The big glass of juice on the turntable, Curie on her stool, her lips at the straw when she sips.
+  const SH = {
+    wide: { p: [-0.95, 2.85, 12.2], l: [-0.95, 2.0, 0], fov: 30 },
+    straw: { p: [0.05, 2.15, 6.9], l: [-0.42, 1.75, 0], fov: 28 },
+    air: { p: [-0.35, 2.75, 8.6], l: [-0.35, 2.15, 0], fov: 30 },
+    sip: { p: [-0.35, 3.05, 7.4], l: [-0.95, 2.5, 0.3], fov: 30 },
+    full: { p: [-0.7, 2.6, 9.6], l: [-0.85, 2.05, 0.2], fov: 30 },
+    hole: { p: [-0.25, 3.15, 7.6], l: [-0.95, 2.65, 0.5], fov: 30 },
+    thumb: { p: [-1.6, 2.7, 9.0], l: [-2.55, 2.1, 0.3], fov: 30 }
+  };
+  function stMech(Lt) {
+    const t = Lt.t, K = kinShop(Lt), S = K.S, D = K.D;
+    const tok = [io(t, S.c1 - 0.1, S.c1 + 0.4) * (1 - io(t, S.rc - 0.6, S.rc - 0.2)), io(t, S.c2 - 0.1, S.c2 + 0.4) * (1 - io(t, S.rc - 0.6, S.rc - 0.2)), io(t, S.c3 - 0.1, S.c3 + 0.4) * (1 - io(t, S.rc - 0.6, S.rc - 0.2)), io(t, S.c4 - 0.1, S.c4 + 0.4) * (1 - io(t, S.rc - 0.6, S.rc - 0.2))];
+    const shot = camFold([{ s: SH.wide }, { t: S.tube + 0.2, d: 1.8, s: SH.straw }, { t: S.c2 - 0.4, d: 1.8, s: SH.air }, { t: S.c3 - 0.3, d: 1.8, s: SH.sip }, { t: S.c4 - 0.3, d: 1.6, s: SH.full }, { t: S.pull - 0.2, d: 2.0, s: SH.wide }, { t: S.rc - 0.2, d: 1.2, s: SH.full }], t);
+    const gog = io(t, S.gog - 0.1, S.gog + 0.35) * (1 - io(t, S.c2 - 0.5, S.c2 - 0.1)), wowF = pulse(t, S.harder + 0.1, 1.2) + pulse(t, S.press, 1.2) > 0.5, nod = pulse(t, S.pull, 1.4);
+    return { K, D, tok, shot, upper: true, drink: D,
+      curie: curieStool(D, { mood: wowF ? 'wow' : (D.sip > 0.3 ? 'happy' : between(Lt, ['look', 'e1', 'e2', 'e3', 'e4', 'wow', 'recap']) ? 'talk' : 'happy'), goggles: gog * (1 - (D.lean || 0)), armR: 0.3 + 1.6 * pulse(t, S.gog - 0.2, 1.2) + 0.9 * pulse(t, S.air + 0.1, 2.0), armL: 0.3 + 2.0 * pulse(t, S.pushIt, 1.4),
+        lookX: 0.55 * (1 - (D.lean || 0)), lookY: -0.25 * pulse(t, S.comes, 2.6) + 0.35 * pulse(t, S.air, 2.0), squash: 0.05 * (D.sip || 0) * (0.5 + 0.5 * Math.sin(t * 9)) - 0.06 * nod, bulb: 0.45 + 0.5 * wowF }) };
+  }
+  function sceneMech(ctx, t, Lt) {
+    const st = stMech(Lt), S = st.K.S, D = st.D;
+    const w = L3.frame(ctx, 'ep31:shop', buildShop, w => { st.drink = drinkSet(w, D, t); poseShop(w, Lt, Object.assign(st, { tok: st.tok })); }); if (!w) return; const A = st.A;
+    L.sticker(ctx, 'Step by step', 1420, 150, pulse(t, S.sbs, 2.2), { bg: P.white, size: 72, rot: 0.02 });
+    // e1: a long tube, open at both ends; the juice comes in, just as high as the juice in the glass
+    label(ctx, 'a long tube', A.straw.x + 380, A.straw.y - 150, A.straw.x + 30, A.straw.y - 40, pulse(t, S.tube + 0.3, S.comes - S.tube - 0.2), { bg: '#FFC9DE', size: 62, keepIn: true });
+    { const p = pulse(t, S.tube + 1.7, S.comes - S.tube - 1.6); label(ctx, 'open', A.bottom.x - 330, A.bottom.y + 40, A.bottom.x - 10, A.bottom.y, p, { bg: '#FFFFFF', size: 58, keepIn: true }); label(ctx, 'open', A.stop.x + 300, A.stop.y - 80, A.stop.x + 12, A.stop.y - 6, p, { bg: '#FFFFFF', size: 58, keepIn: true }); }
+    { const p = pulse(t, S.high + 0.2, S.c2 - S.high - 0.3); if (p > 0) { ctx.save(); ctx.globalAlpha = clamp(p * 2, 0, 1); ctx.setLineDash([22, 16]); ctx.lineWidth = 8; ctx.strokeStyle = P.ink; ctx.beginPath(); ctx.moveTo(A.straw.x - 260, A.surface.y); ctx.lineTo(A.surface.x + 260, A.surface.y); ctx.stroke(); ctx.restore(); }
+      label(ctx, 'just as high!', A.surface.x + 120, A.surface.y - 170, null, null, p, { bg: '#FFD9A0', size: 64, keepIn: true }); }
+    // e2: air all around; we can't see it; air pushes
+    label(ctx, 'air', A.stop.x + 360, A.stop.y - 40, null, null, pulse(t, S.air + 0.4, S.c3 - S.air - 0.4), { bg: '#D6EEFF', size: 76, keepIn: true });
+    L.sticker(ctx, "We can't see it!", 470, 170, pulse(t, S.cant, S.pushes - S.cant + 0.2), { bg: P.white, size: 70, rot: -0.03 });
+    label(ctx, 'push!', A.surface.x + 330, A.surface.y - 80, A.surface.x + 90, A.surface.y - 20, pulse(t, S.pushes + 0.6, S.c3 - S.pushes - 0.7), { bg: '#BFE0FF', size: 66, keepIn: true });
+    // e3: when I sip, more room in my mouth; less air in the straw
+    { const p = pulse(t, S.sipS + 0.9, S.less - S.sipS - 0.6); label(ctx, 'more room!', A.mouth.x - 300, A.mouth.y - 160, A.mouth.x - 20, A.mouth.y - 10, p, { bg: '#FFE0B8', size: 62, keepIn: true }); }
+    label(ctx, 'less air', A.stop.x + 330, A.stop.y + 40, A.stop.x + 20, A.stop.y + 40, pulse(t, S.less + 0.6, S.c4 - S.less - 0.6), { bg: '#D6EEFF', size: 66, keepIn: true });
+    // e4: the air outside pushes harder, down on the juice, up the straw
+    L.sticker(ctx, 'Outside push wins!', 1380, 170, pulse(t, S.than + 0.3, S.down - S.than), { bg: P.sun, size: 80, rot: 0.04 });
+    label(ctx, 'weak push', A.stop.x + 330, A.stop.y + 40, A.stop.x + 20, A.stop.y + 60, pulse(t, S.harder + 0.2, S.than - S.harder + 0.4), { bg: '#D6EEFF', size: 60, keepIn: true });
+    label(ctx, 'down', A.surface.x + 330, A.surface.y - 60, A.surface.x + 60, A.surface.y - 10, pulse(t, S.down + 0.4, S.upS - S.down), { bg: '#BFE0FF', size: 66, keepIn: true });
+    label(ctx, 'up!', A.straw.x + 330, A.straw.y - 230, A.straw.x + 30, A.straw.y - 60, pulse(t, S.upS + 0.5, S.pull - S.upS - 0.4), { bg: '#C9F7D5', size: 72, keepIn: true });
+    // wow: not pull: the air pushes. air pressure
+    { const p = pulse(t, S.pull + 0.1, S.pushIt - S.pull + 0.1); L.sticker(ctx, 'Pull?', 1440, 210, p, { bg: P.white, size: 96, rot: -0.04 }); if (p > 0.6) { ctx.save(); ctx.globalAlpha = (p - 0.6) / 0.4; ctx.strokeStyle = P.red; ctx.lineWidth = 18; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(1320, 170); ctx.lineTo(1560, 250); ctx.stroke(); ctx.restore(); } }
+    L.sticker(ctx, 'The air pushes it up!', 1350, 200, pulse(t, S.pushIt + 0.1, S.call - S.pushIt), { bg: P.sun, size: 72, rot: 0.03 });
+    L.sticker(ctx, 'air pressure', 1380, 200, pulse(t, S.press - 0.1, Lt.end('wow') - S.press + 0.6), { bg: P.blue, color: P.white, size: 92, rot: -0.03 });
+    // recap: tube, air, sip, push! up comes the juice
+    if (t > S.rc - 0.3) { const o = 1 - seg(t, S.rup + 1.2, S.rup + 1.5), x0 = 1180, y0 = 150;
+      ['Tube', 'air', 'sip', 'push!'].forEach((s, i) => L.sticker(ctx, s, x0 + (i % 2) * 330, y0 + Math.floor(i / 2) * 150, seg(t, S.rc + WD[['tube', 'air', 'sip', 'push'][i]], S.rc + WD[['tube', 'air', 'sip', 'push'][i]] + 0.3) * o, { bg: [P.pink, '#BFE0FF', '#FFD9A0', P.sun][i], size: 78, rot: [-0.04, 0.03, -0.02, 0.04][i] }));
+      L.sticker(ctx, 'Up comes the juice!', 1340, 200, pulse(t, S.rup + 1.3, Lt.end('recap') - S.rup), { bg: P.green, color: P.white, size: 72, rot: 0.02 }); }
+  }
+
+  // WORKSHOP: test + result. A hole near the mouth end of the straw.
+  function stTest(Lt) {
+    const t = Lt.t, K = kinShop(Lt), S = K.S, D = K.D, sad = t > S.justAir - 0.1 && t < S.cover;
+    const shot = camFold([{ s: SH.wide }, { t: S.whatif - 0.1, d: 1.4, s: SH.hole }, { t: S.wont + 0.4, d: 1.2, s: SH.sip }], t);
+    return { K, D, shot, upper: true, drink: D, curie: (T, w) => {
+      const c = curieStool(D, { mood: sad ? (pulse(t, S.justAir, 1.3) > 0.5 ? 'wow' : 'sad') : (D.sip > 0.3 ? 'happy' : 'talk'), lookX: 0.4 * (1 - D.lean), lookY: -0.2, squash: 0.06 * (D.sip || 0) * Math.sin(t * 9) * (sad ? 1 : 0.4), bulb: 0.4 + 0.5 * io(t, S.again, S.again + 0.3) });
+      const k = D.covered; if (k > 0) { const h = new T.Vector3(); w.drink.userData.anchor.hole.getWorldPosition(h); const sh = w.drink.userData.anchor.tip.getWorldPosition(new T.Vector3()); const from = h.clone().lerp(sh, -0.6).add(new T.Vector3(0, -0.35, 0.5)); c.aimR = from.lerp(h, io(t, S.cover, S.cover + 0.45)); c.aimRk = Math.min(1, k * 1.6 + io(t, S.cover - 0.2, S.cover + 0.2)); c.stretch = 2.2; }
+      else if (t > S.cover - 0.25 && t < S.cover + 0.4) { const h = new T.Vector3(); w.drink.userData.anchor.hole.getWorldPosition(h); c.aimR = h.add(new T.Vector3(-0.3, -0.4, 0.5)); c.aimRk = io(t, S.cover - 0.25, S.cover); c.stretch = 2.2; }
+      return c; } };
+  }
+  function sceneTest(ctx, t, Lt) {
+    const st = stTest(Lt), S = st.K.S;
+    const w = L3.frame(ctx, 'ep31:shop', buildShop, w => { st.drink = drinkSet(w, st.D, t); poseShop(w, Lt, st); }); if (!w) return; const A = st.A;
+    L.sticker(ctx, 'Scientists test it!', W / 2, 140, Lt.win('test', 0, 0.5) * (1 - seg(t, S.whatif - 0.2, S.whatif + 0.1)), { bg: P.sun, size: 80, rot: -0.02 });
+    label(ctx, 'a hole', A.hole.x + 330, A.hole.y - 150, A.hole.x + 16, A.hole.y - 10, pulse(t, S.whatif + 1.0, S.justAir - S.whatif - 0.6) + pulse(t, S.sneaks + 0.4, S.wont - S.sneaks), { bg: '#FFD9A0', size: 64, keepIn: true });
+    L.sticker(ctx, 'Slurp... slurp...', 1380, 180, pulse(t, S.r0, S.justAir - S.r0), { bg: P.white, size: 76, rot: -0.03 });
+    L.sticker(ctx, 'Just air!', 1400, 200, pulse(t, S.justAir, S.sneaks - S.justAir + 0.3), { bg: P.sun, size: 100, rot: 0.05 });
+    { const p = pulse(t, S.wont, S.cover - S.wont); L.sticker(ctx, 'No juice!', 1400, 200, p, { bg: P.white, size: 84, rot: -0.04 }); }
+    label(ctx, 'covered!', A.hole.x + 330, A.hole.y - 150, A.hole.x + 16, A.hole.y - 10, pulse(t, S.cover + 0.8, S.again - S.cover + 0.2), { bg: '#C9F7D5', size: 64, keepIn: true });
+    L.sticker(ctx, 'Up comes the juice!', 520, 170, pulse(t, S.again + 0.3, Lt.end('result') - S.again + 0.4), { bg: P.green, color: P.white, size: 72, rot: 0.02 });
+  }
+
+  // say it with me
+  function stSay(Lt) {
+    const t = Lt.t, K = kinShop(Lt), S = K.S, D = K.D;
+    return { K, D, shot: camFold([{ s: SH.full }, { t: S.say - 0.3, d: 1.0, s: SH.wide }], t), upper: true, drink: D, curie: curieStool(D, { mood: D.sip > 0.3 ? 'happy' : 'talk', armL: 0.3 + 1.6 * pulse(t, S.s2, 2.0), bulb: 0.7 }) };
+  }
+  function sceneSay(ctx, t, Lt) {
+    const st = stSay(Lt), S = st.K.S;
+    const w = L3.frame(ctx, 'ep31:shop', buildShop, w => { st.drink = drinkSet(w, st.D, t); poseShop(w, Lt, st); }); if (!w) return;
+    L.sticker(ctx, 'Say it with me!', 1400, 140, Lt.win('sayit', 0, 0.4) * (1 - seg(t, S.s1 - 0.2, S.s1 + 0.1)), { bg: P.white, size: 72, rot: -0.03 });
+    pill(ctx, 'Air pushes the drink up!', 1330, 230, seg(t, S.s1 - 0.1, S.s1 + 0.4, E.outBack) * (1 - seg(t, Lt.end('sayit') + 1.0, Lt.end('sayit') + 1.3)), 62);
+  }
+
+  // try at home: the cup of water by the sink, a straight straw, Curie's finger on the top
+  const BS = { a: { p: [0.35, 2.5, 9.6], l: [0.15, 1.45, 0.2], fov: 30 }, b: { p: [2.5, 2.15, 5.2], l: [-0.95, 1.45, 1.05], fov: 31 } };
+  function stTry(Lt) {
+    const t = Lt.t, S = T31(Lt), T = global.THREE;
+    const cupX = CUPW.x, cupZ = CUPW.z, top = BD.side;
+    const dip = glide(t, S.dip + 0.2, S.dip + 1.2, 0.25, 0.3), cover = io(t, S.finger + 0.3, S.finger + 0.9), up = glide(t, S.lift + 0.2, S.lift + 1.1, 0.25, 0.3), sp = Lt.end('try2') - 0.75, off = io(t, sp - 0.45, sp - 0.15);
+    const sy = 0.55 * (1 - dip) + 0.45 * up;                                       // straw height above its place in the cup
+    const len = CU.top - 0.19, inside = clamp((CU.fill - sy - 0.19) / len, 0, 1), held = clamp((CU.fill - 0.19) / len, 0, 1);
+    const hi = t < S.finger + 0.3 ? inside : held;
+    const fall = io(t, sp - 0.15, sp + 0.25), lo = 0, w0 = 0;
+    const cup = { t, straw: E.outBack(clamp((t - (S.dip - 0.7)) / 0.35, 0, 1)), level: CU.fill - 0.03 * up * (1 - fall), strawPos: [0, sy, 0], lo, hi: hi * (1 - fall), air: 0 };
+    const drops = fall > 0 && fall < 1 ? [0, 1, 2].map(i => [cupX, w0 + top + sy + 0.19 - (1.1 * (fall + i * 0.12)) * (fall + i * 0.12) - 0.02, cupZ]).filter(q => q[1] > top + CU.fill) : null;
+    const nod = pulse(t, S.ask + 0.2, 1.6), wowF = pulse(t, S.stays, 1.2) + pulse(t, S.off + 0.5, 1.0) > 0.5;
+    return { S, world: 'shop', upper: true, bench: true, cup, drops, shot: camFold([{ s: BS.a }, { t: S.dip - 0.4, d: 1.4, s: BS.b }], t),
+      gu: { x: BD.cx + 1.25, y: 0.15, z: BD.cz + 0.1, ry: -0.6, s: 1.05, hop: 0.06 * Math.abs(Math.sin(PI * nod * 2)) },
+      curie: (T, w) => { const c = { x: CB.x, y: 0.15, z: CB.z, ry: CB.ry, s: 1, bob: 0.3, mood: wowF ? 'wow' : between(Lt, ['try1', 'try2']) ? 'talk' : 'happy', lookX: -0.5, lookY: -0.1, bulb: 0.5 + 0.4 * wowF, dt: 0.4 };
+        w.cup.updateMatrixWorld(true); const A = w.cup.userData.anchor, tp = A.top.getWorldPosition(new T.Vector3()), md = A.strawMid.getWorldPosition(new T.Vector3());
+        const grab = io(t, S.dip - 0.6, S.dip - 0.1) * (1 - io(t, Lt.end('try2') + 0.2, Lt.end('try2') + 0.7));   // her hand holds the straw at the top all along
+        const side = 1 - Math.max(cover, 0) * (1 - off);                                     // 1 = fingers at the side of the top (open), 0 = finger on the top (covered)
+        if (grab > 0) { c.aimR = tp.clone().add(new T.Vector3(0.16 * side, 0.07 + 0.03 * side, 0.05 * side)); c.aimRk = grab; c.stretch = 2.6; }
+        return c; } };
+  }
+  function sceneTry(ctx, t, Lt) {
+    const st = stTry(Lt), S = st.S;
+    const w = L3.frame(ctx, 'ep31:shop', buildShop, w => poseShop(w, Lt, st)); if (!w) return; const B = st.A.b;
+    L.sticker(ctx, 'Try it at home!', W / 2, 140, Lt.win('try1', 0, 0.4) * (1 - seg(t, S.ask + 0.2, S.ask + 0.5)), { bg: P.green, color: P.white, size: 84, rot: -0.02 });
+    label(ctx, 'grown-up', B.gu.x, B.gu.y - 90, null, null, pulse(t, S.ask + 0.2, S.cupW - S.ask), { bg: '#C9F7EC', size: 58, keepIn: true });
+    label(ctx, 'straw', B.top.x - 250, B.top.y - 100, B.top.x - 10, B.top.y, pulse(t, S.ask + 1.3, S.cupW - S.ask - 1.1), { bg: '#FFC9DE', size: 58, keepIn: true });
+    label(ctx, 'cup of water', B.cup.x + 330, B.cup.y + 40, B.cup.x + 60, B.cup.y, pulse(t, S.cupW + 0.2, S.dip - S.cupW + 0.1), { bg: '#D6EEFF', size: 58, keepIn: true });
+    label(ctx, 'by the sink', 1420, 330, null, null, pulse(t, S.cupW + 1.0, S.dip - S.cupW - 0.6), { bg: P.white, size: 58, keepIn: true });
+    label(ctx, 'finger on top', B.top.x + 330, B.top.y - 120, B.top.x + 20, B.top.y - 10, pulse(t, S.finger + 0.4, S.stays - S.finger), { bg: '#FFE0B8', size: 58, keepIn: true });
+    L.sticker(ctx, 'It stays in!', 1450, 200, pulse(t, S.stays, S.off - S.stays), { bg: P.sun, size: 88, rot: 0.04 });
+    L.sticker(ctx, 'Splash!', 1450, 220, pulse(t, Lt.end('try2') - 0.75, 1.8), { bg: '#BFE0FF', size: 100, rot: -0.05 });
+  }
+
+  // bye
+  function stBye(Lt) {
+    const t = Lt.t, K = kinShop(Lt), S = K.S, D = K.D, wv = pulse(t, S.byeb - 0.3, 2.2), big = io(t, S.see, S.see + 0.5);
+    return { K, D, upper: true, drink: D, shot: camFold([{ s: SH.full }, { t: S.see - 0.5, d: 1.6, s: SH.wide }], t),
+      curie: curieStool(D, { mood: D.sip > 0.3 ? 'happy' : between(Lt, ['bye']) ? 'talk' : 'happy', armL: 0.3 + big * (2.2 + 0.35 * Math.sin(t * 9)) * (0.4 + 0.6 * wv), armR: 0.3 + 0.8 * big, bulb: 0.6 + 0.4 * big }) };
+  }
+  function sceneBye(ctx, t, Lt) {
+    const st = stBye(Lt), S = st.K.S;
+    const w = L3.frame(ctx, 'ep31:shop', buildShop, w => { st.drink = drinkSet(w, st.D, t); poseShop(w, Lt, st); }); if (!w) return;
+    L.sticker(ctx, 'Great job!', 1420, 160, pulse(t, S.bye, S.rem - S.bye + 0.2), { bg: P.sun, size: 92, rot: 0.04 });
+    pill(ctx, 'Air pushes the drink up!', 1330, 230, seg(t, S.rem + 0.3, S.rem + 0.8, E.outBack) * (1 - seg(t, S.know - 0.2, S.know + 0.1)), 58);
+    L.sticker(ctx, 'Now you know!', 1420, 190, pulse(t, S.know, S.see - S.know), { bg: P.green, color: P.white, size: 84, rot: -0.03 });
+    logoAt(ctx, 1450, 330, 0.85, seg(t, S.see, S.see + 0.6, E.outBack), t);
+  }
+
+  function stateAt(Lt) {
+    const t = Lt.t; return t < Lt.start('look') ? stStreet(Lt) : t < Lt.start('test') ? stMech(Lt) : t < Lt.start('sayit') ? stTest(Lt) : t < Lt.start('try1') ? stSay(Lt) : t < Lt.start('bye') ? stTry(Lt) : stBye(Lt);
+  }
+  // THUMBNAIL background: Curie sips from the big straw; the air arrows push the juice up
+  function thumbBg(ctx, t) {
+    if (!L3 || !L3.ok || !L3.ok()) { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#F6E3BD'); g.addColorStop(1, '#E9C98F'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#FF9B1A'; roundRect(ctx, 1100, 420, 420, 480, 30); ctx.fill(); return; }
+    const D = { lean: 1, sip: 1, climb: 1, fill: 1, level: GL.fill, air: 1, airIn: 0.3, push: 1, pushK: 1.3, up: 1, flow: 1 };
+    const st = { upper: true, shot: SH.thumb, drink: D, curie: curieStool(D, { mood: 'happy', goggles: 0, bob: 0, bulb: 0.9, lookX: 0.6, lookY: 0.3 }) };
+    L3.frame(ctx, 'ep31:shop', buildShop, w => { st.drink = drinkSet(w, D, 1.2); poseShop(w, { t: 1.2 }, st); });
+  }
+  // ==== EP31 3D STAGING: END ====
+
+  // ---------- Try it: two live 3D activities, merged below as interactives: ep31Interactives(L) ----------
+  // Try it 1 "Sip it!": hold the Sip! button: Curie leans in and sips, the air dots in the straw thin out, the blue push arrows
+  //   grow and the juice climbs the straw into her mouth; let go and it falls back to the level of the juice in the glass.
+  // Try it 2 "Hole test": make a hole in the straw, then sip: air rushes in through the hole and the juice stays down;
+  //   cover the hole (Curie's hand) and sip again: up comes the juice.
+  // Both use their own cached worlds ('ep31:try1', 'ep31:try2'). The state is plain JSON (tests read it).
+  function ep31Interactives(L) {
+    const { P, clamp, text, roundRect } = L;
+    const K = { green: '#34C759', blue: '#2E9BF5', orange: '#FF8A1F', red: '#E5484D', panel: '#FFFDF6', grey: '#9AA4B8', greyLip: '#6B7590' };
+    const clamp01 = v => clamp(v, 0, 1);
+    const snd = f => { try { if (L.sound && L.sound.ctx) f(L.sound); } catch (e) { /* no sound is fine */ } };
+    const inRect = (r, x, y, m) => x >= r.x - (m || 0) && x <= r.x + r.w + (m || 0) && y >= r.y - (m || 0) && y <= r.y + r.h + (m || 0);
+    const r1 = v => Math.round(v * 10) / 10;
+    const THREEg = () => global.THREE;
+    const DUR = { sip: 3.4, less: 3.8, push: 1.9, air: 2.8, sneaks: 4.2, cover: 3.9 };   // seconds, measured on audio/cues
+    function cues(s, dt, cue, valid) {
+      s.quiet += dt;
+      while (s.queue.length && s.quiet > s.wait) { const id = s.queue.shift(); if (valid && !valid(s, id)) { s.saw[id] = false; continue; } s.lastCue = id; s.quiet = 0; s.wait = (DUR[id] || 3) + 0.6; cue(id); }
+    }
+    const ask = (s, id) => { if (!s.saw[id]) { s.saw[id] = true; s.queue.push(id); } };
+    function panel(ctx, x, y, w, h, r) { ctx.save(); ctx.fillStyle = 'rgba(43,45,66,0.22)'; roundRect(ctx, x + 4, y + 10, w, h, r); ctx.fill(); ctx.fillStyle = K.panel; roundRect(ctx, x, y, w, h, r); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 6; ctx.stroke(); ctx.restore(); }
+    function button(ctx, r, label, fill, lip, down, glow, size) {
+      const d = down ? 10 : 0; ctx.save();
+      if (glow > 0) { ctx.fillStyle = 'rgba(255,255,255,' + (0.6 * glow).toFixed(3) + ')'; roundRect(ctx, r.x - 14, r.y - 14, r.w + 28, r.h + 28, 58); ctx.fill(); }
+      ctx.fillStyle = lip; roundRect(ctx, r.x, r.y + 14, r.w, r.h - 14, 46); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.stroke();
+      ctx.fillStyle = fill; roundRect(ctx, r.x, r.y + d, r.w, r.h - 14, 46); ctx.fill(); ctx.stroke();
+      text(ctx, label, r.x + r.w / 2, r.y + d + (r.h - 14) / 2 + 4, { size: size || 76, weight: 700, color: P.white, stroke: P.ink, strokeWidth: 12 }); ctx.restore();
+    }
+    // the shared simulation: lean (lips on the straw), climb (drink up the straw), with or without a leak
+    function step(s, dt, leak) {
+      s.lean = s.sipping ? Math.min(1, s.lean + 3 * dt) : Math.max(0, s.lean - 2 * dt);
+      const sucking = s.sipping && s.lean > 0.85;
+      if (sucking && !leak) s.climb = Math.min(1, s.climb + 0.75 * dt); else s.climb = Math.max(0, s.climb - 1.4 * dt);
+      s.sipT = sucking ? s.sipT + dt : 0; s.time += dt;
+    }
+    function scene(ctx, s, t, key, extra) {
+      return L.three.frame(ctx, key, buildShop, w => {
+        const D = Object.assign({ lean: s.lean, sip: s.sipping ? 1 : 0, climb: s.climb, fill: 1, level: GL.fill, air: 1, airIn: 1 - 0.7 * (s.sipping && s.lean > 0.85 && !extra.leak ? 1 : 0.0), push: 1, pushK: 1, up: s.climb > 0.2 ? 1 : 0, flow: s.climb > 0.95 ? 1 : 0, strawY: 0 }, extra.D || {});
+        const st = { upper: true, shot: SHOTT, drink: D, curie: (T, w) => { const c = curieStool(D, { mood: extra.sad ? 'sad' : (s.climb > 0.95 ? 'happy' : 'talk'), bob: 0.15, lookX: 0.4, bulb: 0.4 + 0.5 * s.climb });
+          if (extra.cover > 0) { const h = new T.Vector3(); w.drink.userData.anchor.hole.getWorldPosition(h); c.aimR = h; c.aimRk = extra.cover; c.stretch = 2.2; } return c; } };
+        st.drink = drinkSet(w, D, s.time); poseShop(w, { t: s.time }, st); s.A = st.A;
+      });
+    }
+    const SHOTT = { p: [-0.55, 2.85, 10.6], l: [-0.75, 2.15, 0.1], fov: 30 };
+    const RB = { sip: { x: 1440, y: 840, w: 440, h: 200 }, hole: { x: 40, y: 840, w: 470, h: 200 }, cover: { x: 540, y: 840, w: 470, h: 200 } };
+
+    const task1 = {
+      title: 'Sip it!',
+      hint: 'Press and hold Sip! Watch the air dots in the straw, the blue push arrows and the juice. Then let go.',
+      init: s => { s.time = 0; s.lean = 0; s.climb = 0; s.sipT = 0; s.sipping = false; s.sips = 0; s.touched = false; s.ready = false; s.A = null; s.saw = { sip: false, less: false, push: false }; s.queue = []; s.quiet = 99; s.wait = 0; s.lastCue = ''; },
+      update: (s, dt, cue) => { dt = clamp(dt, 0, 0.05); step(s, dt, false);
+        if (s.sipT > 0.2) ask(s, 'sip'); if (s.sipT > 0.6) ask(s, 'less'); if (s.climb >= 1) ask(s, 'push');
+        cues(s, dt, cue, (s, id) => id === 'push' ? s.climb > 0.5 : (id === 'less' ? s.sipping && s.lean > 0.85 : true)); },
+      draw: (ctx, s, t) => {
+        const w = scene(ctx, s, t, 'ep31:try1', {}); if (!w) { s.ready = false; return; } s.ready = true; const A = s.A;
+        if (s.sipping && s.lean > 0.85) label(ctx, 'less air', A.stop.x + 300, A.stop.y + 30, A.stop.x + 20, A.stop.y + 30, 1, { bg: '#D6EEFF', size: 56, keepIn: true });
+        label(ctx, s.climb > 0.3 ? 'outside push wins!' : 'air pushes', A.surface.x + 300, A.surface.y - 80, A.surface.x + 80, A.surface.y - 20, 1, { bg: '#BFE0FF', size: 52, keepIn: true });
+        if (s.climb >= 1) L.sticker(ctx, 'Up comes the juice!', 1380, 160, 1, { bg: K.green, color: P.white, size: 64, rot: 0.02 });
+        button(ctx, RB.sip, s.sipping ? 'Sipping…' : 'Sip!', K.orange, '#B85A0C', s.sipping, !s.touched ? 0.5 + 0.5 * Math.sin(t * 4) : 0, 76);
+      },
+      pointer: (s, type, x, y) => {
+        if (!s.ready) return;
+        if (type === 'down' && inRect(RB.sip, x, y, 12)) { s.touched = true; if (!s.sipping) s.sips++; s.sipping = true; snd(S => S.tone(660, 0.06, { type: 'triangle', vol: 0.06 })); }
+        if (type === 'up') s.sipping = false;
+      },
+      cues: { sip: 'When I sip, I make more room in my mouth.', less: 'Now there is less air in the straw... pushing on the juice.', push: 'The air pushes it up!' }
+    };
+
+    const task2 = {
+      title: 'Hole test',
+      hint: 'Make a hole in the straw and hold Sip! Then cover the hole and sip again.',
+      init: s => { s.time = 0; s.lean = 0; s.climb = 0; s.sipT = 0; s.sipping = false; s.hole = false; s.covered = false; s.coverK = 0; s.holeK = 0; s.leakT = 0; s.touched = false; s.ready = false; s.A = null; s.saw = { air: false, sneaks: false, cover: false }; s.queue = []; s.quiet = 99; s.wait = 0; s.lastCue = ''; },
+      update: (s, dt, cue) => { dt = clamp(dt, 0, 0.05); const leak = s.hole && !s.covered; step(s, dt, leak);
+        s.holeK = s.hole ? Math.min(1, s.holeK + 3 * dt) : Math.max(0, s.holeK - 3 * dt); s.coverK = s.covered && s.hole ? Math.min(1, s.coverK + 3 * dt) : Math.max(0, s.coverK - 3 * dt);
+        s.leakT = leak && s.sipT > 0 ? s.leakT + dt : 0;
+        if (s.leakT > 0.8) { ask(s, 'air'); ask(s, 'sneaks'); }
+        if (s.hole && s.covered && s.climb >= 1 && s.saw.air) ask(s, 'cover');
+        cues(s, dt, cue, (s, id) => id === 'cover' ? s.covered && s.hole && s.climb > 0.5 : (s.hole && !s.covered)); },
+      draw: (ctx, s, t) => {
+        const leak = s.hole && !s.covered, w = scene(ctx, s, t, 'ep31:try2', { leak, sad: s.leakT > 0.8, cover: s.coverK, D: { hole: s.holeK, leak: leak && s.sipping && s.lean > 0.85 ? 1 : 0, leakWiggle: leak && s.sipping && s.lean > 0.85 ? 0.05 * (0.5 + 0.5 * Math.sin(t * 7)) : 0 } });
+        if (!w) { s.ready = false; return; } s.ready = true; const A = s.A;
+        if (s.holeK > 0.5) label(ctx, s.coverK > 0.5 ? 'covered!' : 'a hole', A.hole.x + 300, A.hole.y - 140, A.hole.x + 14, A.hole.y - 8, 1, { bg: s.coverK > 0.5 ? '#C9F7D5' : '#FFD9A0', size: 56, keepIn: true });
+        if (s.leakT > 0.8) L.sticker(ctx, 'Just air!', 1450, 170, 1, { bg: P.sun, size: 84, rot: 0.04 });
+        else if (s.climb >= 1) L.sticker(ctx, 'Up comes the juice!', 1380, 160, 1, { bg: K.green, color: P.white, size: 64, rot: 0.02 });
+        button(ctx, RB.hole, s.hole ? 'Mend hole' : 'Make a hole', s.hole ? K.grey : K.red, s.hole ? K.greyLip : '#A8282C', false, !s.touched ? 0.5 + 0.5 * Math.sin(t * 4) : 0, 60);
+        button(ctx, RB.cover, s.covered ? 'Uncover' : 'Cover hole', s.hole ? K.blue : K.grey, s.hole ? '#1F5FC4' : K.greyLip, false, s.hole && s.saw.air && !s.covered ? 0.5 + 0.5 * Math.sin(t * 4) : 0, 60);
+        button(ctx, RB.sip, s.sipping ? 'Sipping…' : 'Sip!', K.orange, '#B85A0C', s.sipping, s.hole && !s.sipping ? 0.4 + 0.4 * Math.sin(t * 4) : 0, 76);
+      },
+      pointer: (s, type, x, y) => {
+        if (!s.ready) return;
+        if (type === 'down') { const hit = () => { s.touched = true; snd(S => S.tone(880, 0.06, { type: 'triangle', vol: 0.07 })); };
+          if (inRect(RB.sip, x, y, 12)) { hit(); s.sipping = true; }
+          else if (inRect(RB.hole, x, y, 12)) { hit(); s.hole = !s.hole; if (!s.hole) s.covered = false; }
+          else if (inRect(RB.cover, x, y, 12) && s.hole) { hit(); s.covered = !s.covered; } }
+        if (type === 'up') s.sipping = false;
+      },
+      cues: { air: 'Slurp... slurp... just air!', sneaks: "Air sneaks in through the hole... so the juice won't come up.", cover: 'I cover the hole... and up comes the juice again!' }
+    };
+    return [task1, task2];
+  }
+
+  L.episodes.ep31 = {
+    id: 'ep31', num: 31, three: true, curie: 'rainbow', title: 'How does a straw work?', short: 'Straw', phrase: 'Air pushes the drink up!',
+    thumb: { big: 'STRAW', small1: 'How does a', small2: 'work?', pip: false, bg: (ctx, t) => thumbBg(ctx, t) },
+    lines: [
+      { id: "hello", text: "Hello, little scientists! I'm Curie. Welcome to the Little Scientists Club!", say: "Hello, little scientists! I'm *Curie*! Welcome... to the Little Scientists Club!", hold: 0.3 },
+      { id: "q", text: "Today's big question: how does a straw work?", say: "Today's big question... How does a *straw* work?", hold: 0.6 },
+      { id: "s1", text: "It's a hot, sunny day. Mmm, mango juice! I put in my straw and sip. Slurp! Up comes the juice.", say: "It's a hot, sunny day. Mmm... mango juice! I put in my straw... and sip. Slurp! {sfx:bubble}Up comes the *juice*.", hold: 0.6 },
+      { id: "s2", text: "But juice can't climb up by itself. It has no legs! So what pushes it up? Let's find out in my workshop!", say: "But juice can't climb up by itself. It has no *legs*! So what pushes it up? Let's find out... in my workshop!", hold: 0.8 },
+      { id: "look", text: "Peek-Inside Goggles on! Let's look at the straw, step by step.", say: "{sfx:pop}Peek-Inside Goggles... *on*! Let's look at the straw... step by step.", hold: 0.6 },
+      { id: "e1", text: "Step one. A straw is a long tube, open at both ends. The juice comes in at the bottom, just as high as the juice in the glass.", say: "Step *one*. A straw is a long *tube*, open at both ends. The juice comes in at the bottom... just as high as the juice in the glass.", hold: 0.6 },
+      { id: "e2", text: "Step two. All around us is air. We can't see it, but air pushes on everything, even on the juice in the glass!", say: "Step *two*. All around us is *air*. We can't see it... but air *pushes* on everything, even on the juice in the glass!", hold: 0.8 },
+      { id: "e3", text: "Step three. When I sip, I make more room in my mouth. Now there is less air in the straw, pushing on the juice.", say: "Step *three*. When I sip, I make more *room* in my mouth. Now there is... *less* air in the straw... pushing on the juice.", hold: 0.6 },
+      { id: "e4", text: "Step four. Now the air outside pushes harder than the air in the straw! It pushes down on the juice in the glass, and the juice goes up the straw, into my mouth.", say: "Step *four*. Now the air outside... pushes *harder* than the air in the straw! It pushes down on the juice in the glass... and the juice goes *up* the straw, into my mouth.", hold: 0.8 },
+      { id: "wow", text: "So I don't pull the juice up. The air pushes it up! Scientists call this push air pressure.", say: "So I don't *pull* the juice up. The air *pushes* it up! Scientists call this push... air *pressure*.", hold: 0.8 },
+      { id: "recap", text: "Tube, air, sip, push! Up comes the juice.", say: "Tube... air... sip... *push*! Up comes the juice.", hold: 0.8 },
+      { id: "test", text: "Scientists test it! What if my straw had a hole?", say: "{sfx:ding}Scientists *test* it! What if my straw had a *hole*?", hold: 0.4 },
+      { id: "result", text: "Slurp, slurp... just air! Air sneaks in through the hole, so the juice won't come up. I cover the hole, and up comes the juice again!", say: "Slurp... slurp... just *air*! Air sneaks in through the hole... so the juice... won't come up. I cover the hole... and up comes the juice *again*!", hold: 1.0 },
+      { id: "sayit", text: "Say it with me: air pushes the drink up!", say: "Say it with me... {sfx:ding}Air pushes the drink up! {pause 0.9} {slow}Air pushes the drink up!{/slow}", hold: 1.4 },
+      { id: "try1", text: "Let's try it at home! Ask a grown-up for a straw and a cup of water, by the sink.", say: "{sfx:tada}Let's try it at home! Ask a grown-up for a straw... and a cup of water, by the sink.", hold: 0.4 },
+      { id: "try2", text: "Dip the straw in. Put your finger on the top, and lift it out. The water stays in! Now take your finger off. Splash!", say: "Dip the straw in. Put your finger... on the top... and lift it out. The water stays *in*! Now take your finger off... Splash! {sfx:splash}", hold: 1.4 },
+      { id: "bye", text: "Great job, little scientist! Remember: air pushes the drink up. Now you know how it works! See you next time at the Little Scientists Club! Bye-bye!", say: "{sfx:tada}Great job, little scientist! Remember... air pushes the drink up. Now you know how it works! See you next time, at the Little Scientists Club! {hi}Bye-bye!{/hi}", hold: 0.5 }
+    ],
+    sfx: [],
+    scenes: [
+      { from: 'hello', draw: (ctx, t, Lt) => sceneStreet(ctx, t, Lt) },            // hello + q + s1 + s2: the street, a glass of mango juice
+      { from: 'look', draw: (ctx, t, Lt) => sceneMech(ctx, t, Lt) },               // look + e1..e4 + wow + recap: the big glass, step by step
+      { from: 'test', draw: (ctx, t, Lt) => sceneTest(ctx, t, Lt) },               // test + result: a hole in the straw
+      { from: 'sayit', draw: (ctx, t, Lt) => sceneSay(ctx, t, Lt) },
+      { from: 'try1', draw: (ctx, t, Lt) => sceneTry(ctx, t, Lt) },                // try1 + try2: finger on the straw
+      { from: 'bye', draw: (ctx, t, Lt) => sceneBye(ctx, t, Lt) }
+    ],
+    props: { shots: SH, streetShots: SS, benchShots: BS, kin: { shop: kinShop }, times: T31, stateAt, build: { street: buildStreet, shop: buildShop }, pose: { street: poseStreet, shop: poseShop }, glide, dims: { DS, GL, STOOL, SIP, CS, HG, BD, CU, CB } },
+    interactives: ep31Interactives(L)
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
 LSC.three.src = ['three.min.js', 'htw.js'];

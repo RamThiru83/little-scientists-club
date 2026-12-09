@@ -1341,7 +1341,8 @@
     const ER = 0.325, eyes = [];
     const lidGeo = new T.SphereGeometry(1, 36, 12, 0, P * 2, 0, P / 2), lashGeo = new T.TorusGeometry(1, 0.034, 8, 40); lashGeo.rotateX(P / 2);
     for (const s of [-1, 1]) {
-      const eg = new T.Group(); const EK = 2 / 3; eg.position.set(s * 0.35, 1.45, 0.83); eg.rotation.y = s * 0.1; eg.scale.set(EK, EK * 1.13, 0.62 * 0.8); root.add(eg);   // eyes at 2/3 size (Ram, 17 Nov 2026)
+      const eg = new T.Group(); const EK = 2 / 3 * ((opts && opts.eyes) || 1);   // opts.eyes: extra eye scale (Ep31: 0.85, Ram 9 Dec 2026)
+      eg.position.set(s * 0.35, 1.45, 0.83); eg.rotation.y = s * 0.1; eg.scale.set(EK, EK * 1.13, 0.62 * 0.8); root.add(eg);   // eyes at 2/3 size (Ram, 17 Nov 2026)
       const gz = new T.Group(); eg.add(gz); const ball = mesh(new T.SphereGeometry(ER, 48, 32), eyeM, 0, 0, 0, true); ball.rotation.y = -P / 2; gz.add(ball);
       const up = mesh(lidGeo, lidM, 0, 0, 0, true); up.scale.setScalar(ER * 1.035); up.add(mesh(lashGeo, lashM, 0, 0, 0, true)); eg.add(up);
       const lo = mesh(lidGeo, lidM, 0, 0, 0, true); lo.scale.setScalar(ER * 1.06); const loLash = mesh(lashGeo, lashM, 0, 0, 0, true); lo.add(loLash); eg.add(lo);
@@ -2076,6 +2077,182 @@
     U.info = { count: N, rollers: NRL, fallSpeed: V, gravity: GRAV, dropRadius: DR, cloud: { w: CW, d: CD, h: 1.4 }, defaults: DEF, state: null, stats: null };
     U.debug = { drops, beads, rings, cloud, F, RL };
     U.set({ rate: 0, cloud: 0 });
+    return g;
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* "How things work" asset (Episode 31): a glass of drink with a clear, striped drinking straw, and the air around it.
+
+   const d = L.three.kits.drink(T, L3, opts)  ->  Group (the glass stands on y = 0 at its origin)
+   opts (all in the group's own units; scale the group to size it):
+     R = 0.55          glass inner radius at the rim (a tumbler: a little narrower at the base)
+     H = 1.5           glass height
+     fill = 1.05       drink height in the glass
+     color = '#FFB21C' the drink (mango juice); water: '#6EC3FF' with water: true (more see-through)
+     sx = -0.2, sz = 0 where the straw stands in the glass (its bottom is 0.06 above the glass floor)
+     sr = 0.075        straw radius
+     top = 1.95        where the straight part of the straw ends (a bendy straw bends there)
+     tip = [x, y, z]   the straw's mouth end (local coordinates); omit for a straight straw that ends at `top`
+     holeY = 1.62      where the test hole is (on the straight part, above the drink; set({ hole }) shows it)
+     air = 150, airIn = 26   number of air dots outside / inside the straw
+     airBox = { x0, x1, y0, y1, z0, z1 }   where the outside air dots float (default: around the glass, above the drink)
+     stripe = '#FF4D8D'
+   d.userData.set(o) sets EVERYTHING from o (pure; call every frame):
+     lo = 0, hi        the drink inside the straw: the stretch [lo, hi] of the straw's length (0 = bottom end, 1 = mouth
+                       end). Default hi = info.rest (as high as the drink in the glass). Use info.frac(y) for heights.
+     flow = 0          0..1 shows streaks moving up the drink in the straw (drinking); t drives them
+     level             drink height in the glass (default opts.fill)
+     straw = 1         0..1 shows (pops) the straw;  strawPos [x,y,z], strawTilt   move the straw (try at home: it is lifted out of the cup); default where it stands
+     air = 0           0..1 shows the air dots (outside and in the straw)
+     airIn = 1         0..1 how many of the dots in the straw are there (fewer = "less air in the straw")
+     pushIn = 0        0..1 the push arrow inside the straw, above the drink (its length shows how hard the air in the straw pushes)
+     push = 0          0..1 grows the push arrows that press down on the drink; pushK scales their length (default 1)
+     up = 0            0..1 grows the up arrow inside the glass beside the straw (the drink goes up)
+     hole = 0          0..1 shows the hole in the straw;  leak = 0..1 air dots stream in through the hole and up
+     glow = 0          0..1 lights the straw in its stripe colour;  ghost = 0  0..1 fades the glass (see the straw better)
+     t = 0             seconds (dot jiggle, streaks, leak stream)
+   d.userData.info = { len, rest, frac(y), pointAt(f) -> local Vector3 on the straw's axis, hasBend }
+   d.userData.anchor = { tip, top, bottom, hole, surface, rim, strawMid }  Object3Ds (in the straw group or the glass) */
+(function (global) {
+  const L = global.LSC; if (!L || !L.three) return;
+  L.three.kits.drink = function (T, L3, opts) {
+    opts = opts || {}; const P = Math.PI, TAU = P * 2;
+    const num = (v, d) => (typeof v === 'number' && isFinite(v)) ? v : d, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), c01 = v => clamp(num(v, 0), 0, 1);
+    const R = num(opts.R, 0.55), H = num(opts.H, 1.5), FILL = num(opts.fill, 1.05), SR = num(opts.sr, 0.075), TOP = num(opts.top, 1.95);
+    const SX = num(opts.sx, -0.2), SZ = num(opts.sz, 0), HOLEY = num(opts.holeY, 1.62), WATER = !!opts.water, COL = opts.color || (WATER ? '#5DB8FF' : '#FF7300');
+    const g = new T.Group(), U = g.userData, env = L3.env();
+    const ctex = (w, h, fn) => { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); const tx = new T.CanvasTexture(c); tx.colorSpace = T.SRGBColorSpace; return tx; };
+    const mesh = (geo, m, p, cast) => { const o = new T.Mesh(geo, m); o.castShadow = !!cast; o.receiveShadow = false; (p || g).add(o); return o; };
+    // a deterministic random stream
+    function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+    // ---------- the glass: a thick-walled tumbler (lathe), see-through, with a bright rim
+    const R0 = R * 0.86, WT = 0.045;
+    const prof = [[0, 0], [R0 + WT, 0], [R0 + WT + 0.01, 0.03], [R + WT, H], [R + WT * 0.4, H + 0.025], [R, H], [R0, 0.13], [0, 0.13]].map(p => new T.Vector2(p[0], p[1]));
+    const glassM = new T.MeshPhongMaterial({ color: '#E8F6FF', specular: '#ffffff', shininess: 160, transparent: true, opacity: 0.26, depthWrite: false, side: T.DoubleSide, emissive: '#9FD8FF', emissiveIntensity: 0.06 });
+    const glass = mesh(new T.LatheGeometry(prof, 64), glassM); glass.renderOrder = 3;
+    const rimM = new T.MeshPhongMaterial({ color: '#FFFFFF', specular: '#ffffff', shininess: 200, transparent: true, opacity: 0.55, depthWrite: false });
+    const rim = mesh(new T.TorusGeometry(R + WT * 0.6, 0.022, 8, 64), rimM); rim.rotation.x = P / 2; rim.position.y = H + 0.012; rim.renderOrder = 4;
+    const shineM = new T.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.35, depthWrite: false });
+    for (const [a, w] of [[0.55, 0.07], [0.78, 0.03]]) { const s = mesh(new T.CylinderGeometry(R + WT + 0.004, R0 + WT + 0.004, H * 0.78, 12, 1, true, a, w), shineM); s.position.y = H * 0.45; s.renderOrder = 4; }
+    // ---------- the drink in the glass: a body (radius follows the taper) and a lighter top surface
+    const drinkM = new T.MeshPhongMaterial({ color: COL, specular: '#ffffff', shininess: 90, emissive: COL, emissiveIntensity: WATER ? 0.2 : 0.55, transparent: true, opacity: WATER ? 0.6 : 0.96, depthWrite: !WATER });
+    const rAt = y => R0 + (R - R0) * clamp((y - 0.13) / (H - 0.13), 0, 1);
+    const body = mesh(new T.CylinderGeometry(1, 1, 1, 64, 1, true), drinkM); body.renderOrder = 1;
+    const topM = new T.MeshPhongMaterial({ color: new T.Color(COL).lerp(new T.Color('#FFE08A'), 0.35), specular: '#ffffff', shininess: 140, emissive: COL, emissiveIntensity: 0.35, transparent: true, opacity: WATER ? 0.65 : 0.95, depthWrite: false });
+    const surf = mesh(new T.CircleGeometry(1, 64), topM); surf.rotation.x = -P / 2; surf.renderOrder = 2;
+    const surfAnchor = new T.Object3D(); g.add(surfAnchor);
+
+    // ---------- the straw: its own group (it can be lifted out). Axis = a straight part, then (bendy) a curve to the tip
+    const straw = new T.Group(); g.add(straw); const S0 = new T.Vector3(0, 0.19, 0), V = new T.Vector3(0, TOP, 0);
+    const path = new T.CurvePath(); path.add(new T.LineCurve3(S0, V));
+    const hasBend = !!opts.tip; let tipL = V.clone();
+    if (hasBend) { tipL = new T.Vector3(opts.tip[0] - SX, opts.tip[1], opts.tip[2] - SZ); const dx = tipL.x, dz = tipL.z, h = Math.hypot(dx, dz) || 1, k = Math.min(0.42, h * 0.45);
+      path.add(new T.CubicBezierCurve3(V.clone(), new T.Vector3(0, TOP + k, 0), new T.Vector3(tipL.x - dx / h * k, tipL.y + Math.max(0, TOP - tipL.y) * 0.25 + 0.06, tipL.z - dz / h * k), tipL.clone())); }
+    const LEN = path.getLength(), VLEN = TOP - S0.y, NSEG = hasBend ? 160 : 90, RAD = 18;
+    const frac = y => clamp((y - S0.y) / LEN, 0, VLEN / LEN);
+    const stripeTx = ctex(256, 64, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = opts.stripe || '#FF4D8D'; for (let i = -1; i < 3; i++) { c.beginPath(); c.moveTo(i * 128 + 20, 0); c.lineTo(i * 128 + 70, 0); c.lineTo(i * 128 + 70 + 64, h); c.lineTo(i * 128 + 20 + 64, h); c.closePath(); c.fill(); } });
+    stripeTx.wrapS = stripeTx.wrapT = T.RepeatWrapping; stripeTx.repeat.set(LEN / 0.42, 1);
+    const tubeG = new T.TubeGeometry(path, NSEG, SR, RAD, false);
+    const strawM = new T.MeshPhongMaterial({ color: '#F4FBFF', specular: '#ffffff', shininess: 170, transparent: true, opacity: 0.2, depthWrite: false, side: T.DoubleSide, emissive: '#BFE6FF', emissiveIntensity: 0.08 });
+    const tube = mesh(tubeG, strawM, straw); tube.renderOrder = 6;
+    const stripeM = new T.MeshPhongMaterial({ map: stripeTx, transparent: true, alphaTest: 0.4, specular: '#ffffff', shininess: 120, side: T.DoubleSide, emissive: opts.stripe || '#FF4D8D', emissiveIntensity: 0 });
+    const stripes = mesh(new T.TubeGeometry(path, NSEG, SR * 1.012, RAD, false), stripeM, straw, true); stripes.renderOrder = 5;
+    // the end rings (so the open ends read as open)
+    const endM = new T.MeshPhongMaterial({ color: '#FFFFFF', specular: '#ffffff', shininess: 160, transparent: true, opacity: 0.8 });
+    const endRing = (f) => { const p = path.getPointAt(f), tg = path.getTangentAt(f), r = mesh(new T.TorusGeometry(SR, SR * 0.14, 8, 24), endM, straw); r.position.copy(p); r.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), tg); return r; };
+    endRing(0); endRing(1);
+    // the drink inside the straw: a tube along the same axis, shown from lo to hi with drawRange, plus a cap at each end
+    const inTx = ctex(64, 256, (c, w, h) => { c.fillStyle = '#FFFFFF'; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(255,255,255,0)'; for (let i = 0; i < 4; i++) { c.clearRect(0, i * 64 + 6, w, 18); } });
+    const inM = new T.MeshPhongMaterial({ color: WATER ? '#2F8FFF' : COL, specular: '#ffffff', shininess: 110, emissive: COL, emissiveIntensity: 0.6, transparent: WATER, opacity: WATER ? 0.92 : 1 });
+    const inTube = mesh(new T.TubeGeometry(path, NSEG, SR * 0.8, RAD - 4, false), inM, straw); inTube.renderOrder = 4;
+    const streakTx = ctex(32, 128, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = 'rgba(255,255,255,0.85)'; for (let i = 0; i < 3; i++) { c.beginPath(); c.ellipse(w / 2, i * 43 + 14, 5, 12, 0, 0, TAU); c.fill(); } });
+    streakTx.wrapS = streakTx.wrapT = T.RepeatWrapping; streakTx.repeat.set(LEN / 0.3, 3);
+    const streakM = new T.MeshBasicMaterial({ map: streakTx, transparent: true, opacity: 0, depthWrite: false });
+    const streak = mesh(new T.TubeGeometry(path, NSEG, SR * 0.83, RAD - 4, false), streakM, straw); streak.renderOrder = 5;
+    const capG = new T.CircleGeometry(SR * 0.8, 20), capTop = mesh(capG, topM.clone(), straw), capBot = mesh(capG, inM, straw); capTop.material.opacity = 1; capTop.material.transparent = WATER;
+    const idxPerSeg = (RAD - 4) * 6;
+    // the hole: a dark ring + a dark dot on the side of the straw that faces +z (towards the camera), on the straight part
+    const holeF = opts.holeF != null ? opts.holeF : frac(HOLEY), holeP = path.getPointAt(holeF), holeT = path.getTangentAt(holeF), holeN = new T.Vector3(0, 0, 1).addScaledVector(holeT, -holeT.z);
+    if (holeN.lengthSq() < 1e-4) holeN.set(0, 1, 0); holeN.normalize();
+    const holeG = new T.Group(); straw.add(holeG); holeG.position.copy(holeP).addScaledVector(holeN, SR * 0.98); holeG.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), holeN);
+    mesh(new T.CircleGeometry(SR * 0.42, 20), new T.MeshBasicMaterial({ color: '#2B2D42' }), holeG).position.z = 0.003;
+    mesh(new T.TorusGeometry(SR * 0.46, SR * 0.09, 6, 20), new T.MeshPhongMaterial({ color: '#FF6A3D', emissive: '#FF6A3D', emissiveIntensity: 0.3 }), holeG);
+
+    // ---------- air: little pale dots (instanced) outside and inside the straw; a stream into the hole
+    const dotG = new T.SphereGeometry(1, 12, 8), dotM = new T.MeshPhongMaterial({ color: '#E9F6FF', specular: '#ffffff', shininess: 80, emissive: '#7FC8FF', emissiveIntensity: 0.45 });
+    const NOUT = opts.air == null ? 90 : opts.air, NIN = opts.airIn == null ? 26 : opts.airIn, NLEAK = 10, DR = num(opts.dot, 0.032);
+    const B = Object.assign({ x0: -R * 0.95, x1: R * 2.0, y0: FILL + 0.12, y1: H + 0.75, z0: -R * 1.2, z1: R * 1.2 }, opts.airBox || {});
+    const rr = rng(311), outBase = [];
+    for (let i = 0; i < NOUT; i++) { let x, y, z, n = 0; do { x = B.x0 + rr() * (B.x1 - B.x0); y = B.y0 + rr() * (B.y1 - B.y0); z = B.z0 + rr() * (B.z1 - B.z0); n++; }
+      while (n < 30 && ((Math.hypot(x, z) < R + 0.12 && Math.hypot(x, z) > R - 0.1 && y < H + 0.1) || Math.hypot(x - SX, z - SZ) < SR + 0.1 || (Math.hypot(x, z) > R + 0.06 && y < FILL + 0.12 && false)));
+      outBase.push([x, y, z, rr() * TAU, 0.75 + 0.5 * rr()]); }
+    const inBase = []; for (let i = 0; i < NIN; i++) inBase.push([(i + 0.5) / NIN, rr() * TAU, rr(), 0.7 + 0.5 * rr()]);
+    const outI = new T.InstancedMesh(dotG, dotM, NOUT), inI = new T.InstancedMesh(dotG, dotM, NIN), leakI = new T.InstancedMesh(dotG, dotM, NLEAK);
+    for (const m of [outI, inI, leakI]) { m.castShadow = false; m.frustumCulled = false; m.renderOrder = 7; }
+    g.add(outI); straw.add(inI); straw.add(leakI);
+    const M4 = new T.Matrix4(), Q0 = new T.Quaternion(), SC = new T.Vector3(), PV = new T.Vector3(), HID = new T.Matrix4().makeScale(0, 0, 0);
+
+    // ---------- push arrows (pressing down on the drink, around the straw) and the up arrow (in the straw)
+    const K = L3.kits, pushA = [], upA = K.arrow ? K.arrow(T, L3, { color: '#34C759', length: 0.7, width: 0.1 }) : new T.Group();
+    if (K.arrow) for (let i = 0; i < 4; i++) { const a = K.arrow(T, L3, { color: '#2E9BF5', length: 0.42, width: 0.075 }); const px = [-0.47, 0.02, 0.27, 0.48][i], pz = [0.18, 0.32, 0.05, 0.3][i];
+      const holder = new T.Group(); holder.position.set(px * R / 0.55, 0, pz * R / 0.55); holder.add(a); a.rotation.z = -P / 2; g.add(holder); pushA.push(holder); }
+    const upH = new T.Group(); upH.add(upA); upA.rotation.z = P / 2; straw.add(upH);
+    const inA = K.arrow ? K.arrow(T, L3, { color: '#2E9BF5', length: 0.3, width: 0.05 }) : new T.Group(), inH = new T.Group(); inH.add(inA); inA.rotation.z = -P / 2; straw.add(inH);   // the push inside the straw (pushIn)
+
+    // ---------- anchors
+    const node = (p, x, y, z) => { const o = new T.Object3D(); o.position.set(x, y, z); p.add(o); return o; };
+    const A = U.anchor = { tip: node(straw, tipL.x, tipL.y, tipL.z), top: node(straw, 0, TOP, 0), bottom: node(straw, 0, S0.y, 0), hole: (() => { const o = new T.Object3D(); o.position.copy(holeP).addScaledVector(holeN, SR); straw.add(o); return o; })(), surface: surfAnchor, rim: node(g, R, H, 0), strawMid: node(straw, 0, (FILL + TOP) / 2, 0), glassMid: node(g, 0, H * 0.45, 0) };
+    U.info = { len: LEN, vlen: VLEN, rest: frac(FILL), frac, pointAt: f => path.getPointAt(clamp(f, 0, 1)), hasBend, R, H, fill: FILL, sx: SX, sz: SZ, sr: SR, top: TOP, holeY: HOLEY, holeF };
+    U.parts = { glass, straw, tube, stripes, body, surf, outI, inI, pushA, upH };
+
+    U.set = function (o) {
+      o = o || {}; const t = num(o.t, 0), lvl = num(o.level, FILL), lo = c01(o.lo), hi = Math.max(lo, c01(o.hi == null ? frac(lvl) : o.hi)), ghost = c01(o.ghost);
+      // glass and drink
+      glassM.opacity = 0.14 * (1 - 0.6 * ghost); rimM.opacity = 0.55 * (1 - 0.6 * ghost);
+      const r1 = rAt(lvl) * 0.985, r0b = rAt(0.13) * 0.985; body.visible = lvl > 0.15; body.scale.set(1, Math.max(0.001, lvl - 0.13), 1); body.position.y = (lvl + 0.13) / 2;
+      body.geometry.dispose && null; { const pa = body.geometry.attributes.position; for (let i = 0; i < pa.count; i++) { const yy = pa.getY(i); const rr2 = yy > 0 ? r1 : r0b, ang = Math.atan2(pa.getZ(i), pa.getX(i)); pa.setXYZ(i, Math.cos(ang) * rr2, yy, Math.sin(ang) * rr2); } pa.needsUpdate = true; }
+      surf.position.set(SX * 0, lvl, 0); surf.scale.setScalar(r1); surf.visible = lvl > 0.15; surfAnchor.position.set(R * 0.45, lvl, R * 0.2);
+      // straw placement (default: standing in the glass at (SX, SZ))
+      const sp = o.strawPos || [SX, 0, SZ]; straw.position.set(sp[0], sp[1], sp[2]); straw.rotation.set(0, 0, num(o.strawTilt, 0));
+      straw.visible = o.straw == null || o.straw > 0.001; straw.scale.setScalar(o.straw == null ? 1 : Math.max(0.001, Math.min(1, o.straw)));
+      // hole in the surface ring: the ring's hole stays centred on the glass axis, so move the surface so the straw pierces it
+      surf.geometry.dispose && null;
+      // drink in the straw: tube segments [lo, hi]
+      const s0 = Math.round(lo * NSEG), s1 = Math.round(hi * NSEG); inTube.visible = s1 > s0; inTube.geometry.setDrawRange(s0 * idxPerSeg, (s1 - s0) * idxPerSeg);
+      streak.visible = inTube.visible && c01(o.flow) > 0.01; streak.geometry.setDrawRange(s0 * idxPerSeg, (s1 - s0) * idxPerSeg); streakM.opacity = 0.55 * c01(o.flow); streakTx.offset.set(-t * 1.6, 0);
+      const cap = (m, f, flip) => { m.visible = inTube.visible; if (!m.visible) return; m.position.copy(path.getPointAt(f)); const tg = path.getTangentAt(f); if (flip) tg.negate(); m.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), tg); };
+      cap(capTop, hi, false); cap(capBot, lo, true); capBot.visible = capBot.visible && lo > 0.005; capTop.visible = capTop.visible && hi < 0.995;
+      // straw glow and hole
+      stripeM.emissiveIntensity = 0.55 * c01(o.glow); strawM.emissiveIntensity = 0.08 + 0.4 * c01(o.glow);
+      const hp = c01(o.hole); holeG.visible = hp > 0.001; holeG.scale.setScalar(Math.max(0.001, hp));
+      // air dots
+      const air = c01(o.air), ain = o.airIn == null ? 1 : c01(o.airIn), ds = DR * Math.min(1, air * 1.4);
+      outI.visible = air > 0.001; inI.visible = air > 0.001;
+      if (outI.visible) for (let i = 0; i < NOUT; i++) { const b = outBase[i], ph = b[3], k = b[4]; PV.set(b[0] + 0.05 * Math.sin(t * 1.3 * k + ph), b[1] + 0.05 * Math.sin(t * 1.1 * k + ph * 1.7), b[2] + 0.04 * Math.cos(t * 1.2 * k + ph));
+        // never inside the drink: dots below the drink surface are hidden (inside the glass) or kept (outside the glass)
+        const inGlass = Math.hypot(PV.x, PV.z) < rAt(PV.y) + 0.02 && PV.y < H; if (inGlass && PV.y < lvl + 0.06) { outI.setMatrixAt(i, HID); continue; }
+        if (Math.hypot(PV.x - straw.position.x, PV.z - straw.position.z) < SR + 0.07 && PV.y < straw.position.y + TOP + 0.1) { outI.setMatrixAt(i, HID); continue; }
+        SC.setScalar(ds * k); M4.compose(PV, Q0, SC); outI.setMatrixAt(i, M4); }
+      if (outI.visible) outI.instanceMatrix.needsUpdate = true;
+      if (inI.visible) for (let i = 0; i < NIN; i++) { const b = inBase[i], on = b[2] < ain; const f = (b[0] + 0.03 * Math.sin(t * 1.7 + b[1])) % 1;
+        if (!on || (f >= lo - 0.01 && f <= hi + 0.02)) { inI.setMatrixAt(i, HID); continue; }
+        const pnt = path.getPointAt(clamp(f, 0, 1)); pnt.x += SR * 0.4 * Math.cos(b[1] + t * 0.9); pnt.z += SR * 0.4 * Math.sin(b[1] + t * 0.9); SC.setScalar(DR * 0.62 * b[3] * Math.min(1, air * 1.4)); M4.compose(pnt, Q0, SC); inI.setMatrixAt(i, M4); }
+      if (inI.visible) inI.instanceMatrix.needsUpdate = true;
+      // the leak: dots come from outside (in front of the hole), go in, then up the straw
+      const lk = c01(o.leak) * hp; leakI.visible = lk > 0.01;
+      if (leakI.visible) for (let i = 0; i < NLEAK; i++) { const u = ((t * 0.7 + i / NLEAK) % 1); let pnt;
+        if (u < 0.45) { const k = u / 0.45; pnt = holeP.clone().addScaledVector(holeN, SR + 0.5 * (1 - k)); pnt.y += 0.06 * Math.sin(i * 2.1) * (1 - k); pnt.x += 0.06 * Math.cos(i * 1.3) * (1 - k); }
+        else { const k = (u - 0.45) / 0.55; pnt = path.getPointAt(clamp(holeF + k * (1 - holeF), 0, 1)); pnt.x += 0.02 * Math.sin(i * 2.7); }
+        SC.setScalar(DR * 0.8 * lk); M4.compose(pnt, Q0, SC); leakI.setMatrixAt(i, M4); }
+      if (leakI.visible) leakI.instanceMatrix.needsUpdate = true;
+      // arrows
+      const pu = c01(o.push), pk = num(o.pushK, 1);
+      pushA.forEach((h, i) => { const a = h.children[0]; h.position.y = lvl + 0.06 + 0.42 * pk + 0.03 * Math.sin(t * 5 + i) * pu; a.scale.set(pk, 1, 1); a.userData.show && a.userData.show(pu); });
+      const pin = c01(o.pushIn); inH.position.set(0, Math.min(TOP - 0.05, lvl - straw.position.y + 0.42), 0); inA.scale.set(Math.max(0.05, pin), 1, 1); inA.userData.show && inA.userData.show(pin > 0.02 ? 1 : 0);
+      const up = c01(o.up); upH.position.set(SR * 2.4, lvl + 0.08, SR * 1.2); upA.userData.show && upA.userData.show(up);
+    };
+    U.set({});
     return g;
   };
 })(typeof window !== 'undefined' ? window : globalThis);
