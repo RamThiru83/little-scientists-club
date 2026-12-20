@@ -17926,4 +17926,509 @@ function ep27Interactives(L) {
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
+/* Episode 32 — Why is New Year on January 1st?
+   Story: New Year's Eve: Curie counts down, "Happy New Year!", then wonders who picked January 1st (two silly guesses).
+   -> a year: the Earth travels once around the Sun, about 365 days; a circle has no start, so people pick a starting line
+   (like a running track) -> long ago Rome started its year in March (spring); from 153 BC Rome's leaders (the consuls)
+   began their year in office on 1 January; in 46 BC Julius Caesar's new calendar, which followed the Sun, began the year on
+   1 January January is named after Janus, the Roman god of
+   doorways and beginnings, shown with two faces (looking back and forward); today most of the world uses a calendar that
+   starts on 1 January (the Gregorian calendar, 1582).
+   -> check: move the starting line (January or April): one whole trip around the Sun is still one year; that is why there
+   are other New Years too (in India: Ugadi, Puthandu, Vishu, Baisakhi, in spring).
+   Sources: History.com "Why does the new year start on January 1? Ancient Rome"; National Geographic "The new year once
+   started in March"; EBSCO Research Starters "New Year's Day"; Macrobius via todayifoundout.com (445-day year).
+   The 445-day wow fact was removed at Ram's request (20 Dec 2026).
+   Rainbow Curie (Ram, 19 Dec 2026), 2D Season 1 style (no 3D). Music 'funny' (mellow). */
+(function (global) {
+  const L = global.LSC; const LSC = L; const { W, H, P, E, seg, clamp, lerp, circle, ellipse, text, roundRect } = L;
+  L.episodes = L.episodes || {};
+  const PI = Math.PI, TAU = PI * 2;
+  const stk = (ctx, s, x, y, pIn, pOut, o) => L.sticker(ctx, s, x, y, pIn * (1 - (pOut || 0)), o);
+  const pop = (ctx, x, y, p, fn) => { if (p <= 0) return; const k = E.outBack(clamp(p, 0, 1)); ctx.save(); ctx.translate(x, y); ctx.scale(k, k); ctx.translate(-x, -y); fn(); ctx.restore(); };
+  const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const RED = '#F0533F', GOLD = '#FFC93C', STONE = '#F3E6C8', STONE2 = '#DCC9A0', TOGA = '#FFFDF5';
+
+  // ---------- props ----------
+  // a tear-off calendar page: bottom-centre (x, y); o.month 'JAN', o.day 1, o.blank (no number)
+  function calPage(ctx, x, y, s, o) {
+    o = o || {}; ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.rotate(o.rot || 0);
+    ctx.fillStyle = P.white; ctx.strokeStyle = P.ink; ctx.lineWidth = 7; roundRect(ctx, -110, -260, 220, 260, 22); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = o.color || RED; roundRect(ctx, -110, -260, 220, 74, 22); ctx.fill(); ctx.fillRect(-110, -210, 220, 24); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-110, -186); ctx.lineTo(110, -186); ctx.stroke();
+    circle(ctx, -60, -262, 12, '#888', P.ink, 4); circle(ctx, 60, -262, 12, '#888', P.ink, 4);
+    text(ctx, o.month || 'JAN', 0, -222, { size: 50, weight: 700, color: P.white });
+    if (!o.blank) text(ctx, String(o.day == null ? 1 : o.day), 0, -92, { size: o.day > 99 ? 92 : 120, weight: 700, color: P.ink });
+    ctx.restore();
+  }
+  // gentle fireworks: a burst of dots that grows and fades (no flashing); p 0..1 over the burst's life
+  function burst(ctx, x, y, p, color, n, r) {
+    if (p <= 0 || p >= 1) return; n = n || 14; r = r || 150; const a = p < 0.15 ? p / 0.15 : 1 - (p - 0.15) / 0.85, rr = r * E.out(p);
+    ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+    for (let i = 0; i < n; i++) { const an = i * TAU / n; ctx.strokeStyle = color; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x + Math.cos(an) * rr * 0.55, y + Math.sin(an) * rr * 0.55); ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); ctx.stroke(); circle(ctx, x + Math.cos(an) * rr * 1.08, y + Math.sin(an) * rr * 1.08, 7, color); }
+    ctx.restore();
+  }
+  const SHOW = [[420, 230, '#FF8FB1'], [1500, 200, GOLD], [960, 150, '#8CE99A'], [1240, 330, '#74C0FC'], [650, 380, '#B197FC'], [1700, 400, '#FFA94D']];
+  function fireworks(ctx, t, t0, a) { if (a <= 0) return; ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); SHOW.forEach(([x, y, c], i) => { const per = 2.6, ph = ((t - t0 - i * 0.43) % per + per) % per; if (t - t0 - i * 0.43 > 0) burst(ctx, x, y, ph / 1.9, c, 14, 120 + 20 * (i % 3)); }); ctx.restore(); }
+  const NSTARS = (() => { const r = L.rng(32), a = []; for (let i = 0; i < 60; i++) a.push([r() * W, r() * 700, 0.5 + r() * 0.8, r() * 6]); return a; })();
+  function nightSky(ctx, t) { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0E1534'); g.addColorStop(1, '#33437E'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); for (const [x, y, k, ph] of NSTARS) L.star(ctx, x, y, 8 * k * (0.75 + 0.25 * Math.sin(t * 2 + ph)), '#FFF7C2', t * 0.3 + ph); }
+  function city(ctx) { ctx.fillStyle = '#1F2A55'; [[0, 640, 180], [170, 590, 140], [300, 660, 200], [520, 610, 150], [1300, 620, 170], [1460, 570, 140], [1600, 650, 160], [1760, 600, 160]].forEach(([x, y, w]) => ctx.fillRect(x, y, w, 900)); ctx.fillStyle = 'rgba(255,220,120,0.7)'; const r = L.rng(5); for (let i = 0; i < 40; i++) { const x = r() * W; if (x > 700 && x < 1290) continue; ctx.fillRect(x, 640 + r() * 120, 18, 24); } }
+  // a wall clock: hands at minutes m (0..60 before midnight -> at 12)
+  function clock(ctx, x, y, r, mins) { circle(ctx, x, y, r, P.white, P.ink, 8); for (let i = 0; i < 12; i++) { const a = i * TAU / 12; ctx.strokeStyle = P.ink; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x + Math.sin(a) * r * 0.78, y - Math.cos(a) * r * 0.78); ctx.lineTo(x + Math.sin(a) * r * 0.9, y - Math.cos(a) * r * 0.9); ctx.stroke(); } const am = -mins / 60 * TAU, ah = -mins / 720 * TAU; ctx.lineCap = 'round'; ctx.strokeStyle = P.ink; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(ah) * r * 0.5, y - Math.cos(ah) * r * 0.5); ctx.stroke(); ctx.strokeStyle = RED; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(am) * r * 0.78, y - Math.cos(am) * r * 0.78); ctx.stroke(); circle(ctx, x, y, 10, P.ink); }
+  function partyHat(ctx, x, y, s, rot) { ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.scale(s, s); ctx.beginPath(); ctx.moveTo(-50, 0); ctx.lineTo(0, -120); ctx.lineTo(50, 0); ctx.closePath(); ctx.fillStyle = '#B197FC'; ctx.fill(); ctx.save(); ctx.clip(); ctx.fillStyle = GOLD; for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(-60, -20 - i * 34); ctx.lineTo(60, -40 - i * 34); ctx.lineTo(60, -28 - i * 34); ctx.lineTo(-60, -8 - i * 34); ctx.fill(); } ctx.restore(); ctx.strokeStyle = P.ink; ctx.lineWidth = 6; ctx.stroke(); circle(ctx, 0, -124, 16, '#FF8FB1', P.ink, 5); ctx.restore(); }
+  // a giant bell (the silly guess)
+  function bell(ctx, x, y, s, swing) { ctx.save(); ctx.translate(x, y); ctx.rotate(swing || 0); ctx.scale(s, s); ctx.beginPath(); ctx.moveTo(-30, 0); ctx.quadraticCurveTo(-34, 60, -70, 120); ctx.lineTo(70, 120); ctx.quadraticCurveTo(34, 60, 30, 0); ctx.quadraticCurveTo(0, -24, -30, 0); ctx.closePath(); ctx.fillStyle = GOLD; ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.stroke(); circle(ctx, 0, 132, 18, P.sunDeep, P.ink, 6); ctx.restore(); }
+
+  // ---------- space: the Sun and the Earth's trip ----------
+  const SSTARS = (() => { const r = L.rng(64), a = []; for (let i = 0; i < 70; i++) a.push([r() * W, r() * H, 0.5 + r() * 0.8, r() * 6]); return a; })();
+  function space(ctx, t) { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0B1030'); g.addColorStop(1, '#1E2A5E'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); for (const [x, y, k, ph] of SSTARS) L.star(ctx, x, y, 7 * k * (0.75 + 0.25 * Math.sin(t * 2 + ph)), 'rgba(255,255,255,0.75)', t * 0.2 + ph); }
+  const OR = { cx: 960, cy: 430, rx: 640, ry: 250 };
+  // month m (0 = January, may be fractional) -> angle on the orbit; the Earth goes round counter-clockwise; January at the bottom
+  const mAng = m => PI / 2 - m / 12 * TAU;
+  const oPos = a => ({ x: OR.cx + Math.cos(a) * OR.rx, y: OR.cy + Math.sin(a) * OR.ry });
+  function earth(ctx, x, y, r) {
+    ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip(); ctx.fillStyle = P.blue; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    ctx.fillStyle = '#6FCB7F'; ellipse(ctx, x - r * 0.35, y - r * 0.3, r * 0.4, r * 0.28, '#6FCB7F'); ellipse(ctx, x + r * 0.4, y + r * 0.2, r * 0.3, r * 0.42, '#6FCB7F'); ellipse(ctx, x - r * 0.2, y + r * 0.55, r * 0.3, r * 0.18, '#6FCB7F');
+    ctx.restore(); circle(ctx, x, y, r, null, P.ink, Math.max(4, r * 0.09));
+  }
+  function sunBig(ctx, t, x, y, r) { const g = ctx.createRadialGradient(x, y, r, x, y, r + 140); g.addColorStop(0, 'rgba(255,200,60,0.5)'); g.addColorStop(1, 'rgba(255,190,60,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r + 140, 0, TAU); ctx.fill(); L.sun(ctx, x, y, r, t); }
+  // the orbit path; o.glow 0..1 (rainbow dashes moving round), o.months (labels 0..1), o.alpha
+  function orbit(ctx, t, o) {
+    o = o || {}; ctx.save(); ctx.globalAlpha = o.alpha == null ? 1 : o.alpha;
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 8; ctx.setLineDash([22, 18]); ctx.lineDashOffset = -t * 30; ctx.beginPath(); ctx.ellipse(OR.cx, OR.cy, OR.rx, OR.ry, 0, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    if (o.glow > 0) { ctx.globalAlpha *= clamp(o.glow, 0, 1); ctx.lineWidth = 18; const cols = ['#FF6B6B', '#FFA94D', '#FFD43B', '#69DB7C', '#4DABF7', '#9775FA']; for (let i = 0; i < 24; i++) { const a0 = i * TAU / 24 + t * 0.4; ctx.strokeStyle = cols[i % 6]; ctx.beginPath(); ctx.ellipse(OR.cx, OR.cy, OR.rx, OR.ry, 0, a0, a0 + TAU / 48); ctx.stroke(); } }
+    ctx.restore();
+    if (o.months > 0) { ctx.save(); ctx.globalAlpha = clamp(o.months, 0, 1) * (o.alpha == null ? 1 : o.alpha); for (let m = 0; m < 12; m++) { const a = mAng(m), px = OR.cx + Math.cos(a) * (OR.rx + 78), py = OR.cy + Math.sin(a) * (OR.ry + 56); text(ctx, MONTHS[m], px, py, { size: 34, weight: 700, color: m === 0 ? GOLD : 'rgba(255,255,255,0.85)', stroke: P.ink, strokeWidth: 7 }); } ctx.restore(); }
+  }
+  // a starting-line flag stuck on the orbit at angle a
+  function flag(ctx, a, p, label, color) {
+    if (p <= 0) return; const q = oPos(a), k = E.outBack(clamp(p, 0, 1));
+    ctx.save(); ctx.translate(q.x, q.y); ctx.scale(k, k);
+    ctx.strokeStyle = P.ink; ctx.lineWidth = 8; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -120); ctx.stroke();
+    ctx.fillStyle = color || RED; ctx.beginPath(); ctx.moveTo(0, -120); ctx.lineTo(80, -100); ctx.lineTo(0, -78); ctx.closePath(); ctx.fill(); ctx.lineWidth = 5; ctx.stroke();
+    // chequered start line across the path
+    ctx.save(); ctx.rotate(a); for (let i = -2; i < 2; i++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (i + j) % 2 ? P.white : P.ink; ctx.fillRect(i * 16, -16 + j * 16, 16, 16); } ctx.restore();
+    if (label) text(ctx, label, 0, -150, { size: 40, weight: 700, color: P.white, stroke: P.ink, strokeWidth: 8 });
+    ctx.restore();
+  }
+  // a day counter box
+  function counter(ctx, x, y, days, a, label) { if (a <= 0) return; ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); ctx.fillStyle = P.white; roundRect(ctx, x - 190, y - 62, 380, 124, 32); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.stroke(); text(ctx, (label || 'day') + ' ' + Math.round(days), x, y + 4, { size: 64, weight: 700, color: P.ink }); ctx.restore(); }
+  // the Earth's trip: from month m0, fraction f of a full lap
+  function tripPos(m0, f) { return oPos(mAng(m0 + 12 * f)); }
+
+  // a running track (seen from above) with a start line and a flag
+  function track(ctx, x, y, s, t, runner) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    ctx.fillStyle = '#E8734A'; ctx.beginPath(); ctx.ellipse(0, 0, 300, 160, 0, 0, TAU); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.stroke();
+    ctx.fillStyle = '#7ED38A'; ctx.beginPath(); ctx.ellipse(0, 0, 210, 80, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(0, 0, 255, 120, 0, 0, TAU); ctx.stroke();
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (i + j) % 2 ? P.white : P.ink; ctx.fillRect(-14 + j * 14, 82 + i * 13, 14, 13); }
+    if (runner != null) { const a = PI / 2 - runner * TAU; circle(ctx, Math.cos(a) * 255, Math.sin(a) * 120, 22, P.sun, P.ink, 5); }
+    ctx.restore();
+  }
+
+  // ---------- ancient Rome ----------
+  function romeBg(ctx, t, spring) {
+    L.sky(ctx, { top: '#7CC6FF', bottom: '#E3F4FF' }); L.sun(ctx, 1700, 170, 80, t); L.cloud(ctx, 520 + Math.sin(t * 0.3) * 10, 150, 0.7);
+    // a temple
+    ctx.fillStyle = STONE; ctx.strokeStyle = P.ink; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(980, 250); ctx.lineTo(1520, 250); ctx.lineTo(1250, 130); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillRect(990, 250, 520, 40); ctx.strokeRect(990, 250, 520, 40);
+    for (let i = 0; i < 6; i++) { const x = 1015 + i * 94; ctx.fillStyle = STONE; ctx.fillRect(x, 290, 46, 420); ctx.strokeRect(x, 290, 46, 420); ctx.strokeStyle = STONE2; ctx.lineWidth = 3; for (let k = 1; k < 3; k++) { ctx.beginPath(); ctx.moveTo(x + k * 15, 296); ctx.lineTo(x + k * 15, 704); ctx.stroke(); } ctx.strokeStyle = P.ink; ctx.lineWidth = 6; }
+    ctx.fillStyle = STONE2; ctx.fillRect(970, 708, 560, 40); ctx.strokeRect(970, 708, 560, 40);
+    L.ground(ctx, 760, '#C9B98C');
+    if (spring > 0) { ctx.save(); ctx.globalAlpha = clamp(spring, 0, 1); const r = L.rng(9); for (let i = 0; i < 18; i++) { const x = 60 + r() * 900, y = 790 + r() * 30; const k = E.outBack(clamp(spring * 1.4 - r() * 0.4, 0, 1)); ctx.strokeStyle = '#3F9F59'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 40 * k); ctx.stroke(); for (let pp = 0; pp < 5; pp++) circle(ctx, x + Math.cos(pp * 1.26) * 12 * k, y - 40 * k + Math.sin(pp * 1.26) * 12 * k, 9 * k, ['#FF8FB1', GOLD, '#B197FC'][i % 3]); circle(ctx, x, y - 40 * k, 7 * k, P.white); } ctx.restore(); }
+  }
+  // a Roman in a toga, feet at (x, y); o.laurel, o.scroll (0..1 open), o.wave, o.color (stripe)
+  function roman(ctx, x, y, s, t, o) {
+    o = o || {}; ctx.save(); ctx.translate(x, y); ctx.scale(s * (o.flip ? -1 : 1), s); const bob = Math.sin(t * 2 + (o.ph || 0)) * 3; ctx.translate(0, bob);
+    ctx.strokeStyle = P.ink; ctx.lineWidth = 6; ctx.lineJoin = 'round';
+    ellipse(ctx, -24, -6, 26, 12, '#8B5E3C'); ellipse(ctx, 24, -6, 26, 12, '#8B5E3C');
+    ctx.fillStyle = TOGA; ctx.beginPath(); ctx.moveTo(-70, -10); ctx.lineTo(-56, -230); ctx.quadraticCurveTo(0, -260, 56, -230); ctx.lineTo(70, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = o.color || '#B0413E'; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(-50, -232); ctx.quadraticCurveTo(10, -140, 60, -20); ctx.stroke();
+    ctx.strokeStyle = P.ink; ctx.lineWidth = 6;
+    circle(ctx, 0, -300, 58, '#E9B98C', P.ink, 6);
+    circle(ctx, -20, -306, 7, P.ink); circle(ctx, 20, -306, 7, P.ink); ctx.beginPath(); ctx.arc(0, -288, 18, 0.2, PI - 0.2); ctx.stroke();
+    ctx.fillStyle = '#5A3A22'; ctx.beginPath(); ctx.arc(0, -312, 60, PI * 1.05, PI * 1.95); ctx.quadraticCurveTo(0, -340, -58, -322); ctx.fill();
+    if (o.laurel) { ctx.fillStyle = '#4CAF50'; for (let i = 0; i < 7; i++) { const a = PI + 0.25 + i * 0.42; ctx.save(); ctx.translate(Math.cos(a) * 62, -305 + Math.sin(a) * 52); ctx.rotate(a + PI / 2); ctx.beginPath(); ctx.ellipse(0, 0, 9, 20, 0, 0, TAU); ctx.fill(); ctx.lineWidth = 3; ctx.stroke(); ctx.restore(); } }
+    const wave = o.wave ? Math.sin(t * 7) * 0.4 : 0;
+    ctx.strokeStyle = '#E9B98C'; ctx.lineWidth = 22; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(48, -200); ctx.lineTo(96, -140 - (o.armUp ? 120 : 0) + wave * 40); ctx.stroke();
+    if (o.scroll > 0) { const w = 40 + 160 * o.scroll; ctx.save(); ctx.translate(-110, -190); ctx.fillStyle = '#FFF4D6'; ctx.strokeStyle = P.ink; ctx.lineWidth = 5; ctx.fillRect(-w / 2, -70, w, 140); ctx.strokeRect(-w / 2, -70, w, 140); circle(ctx, -w / 2, 0, 14, STONE2, P.ink, 4); circle(ctx, w / 2, 0, 14, STONE2, P.ink, 4); if (o.scroll > 0.6) { ctx.globalAlpha = (o.scroll - 0.6) / 0.4; L.sun(ctx, -w / 2 + 40, -30, 18, t); text(ctx, 'IAN', 14, -30, { size: 30, weight: 700, color: RED }); text(ctx, 'I', 0, 32, { size: 56, weight: 700, color: P.ink }); } ctx.restore(); ctx.strokeStyle = '#E9B98C'; ctx.lineWidth = 22; ctx.beginPath(); ctx.moveTo(-48, -200); ctx.lineTo(-80, -190); ctx.stroke(); }
+    ctx.restore();
+  }
+  // an arched doorway with a sign
+  function doorway(ctx, x, y, s, label, open) { ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.fillStyle = STONE; ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(-150, 0); ctx.lineTo(-150, -260); ctx.arc(0, -260, 150, PI, 0); ctx.lineTo(150, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#FFF2B8'; ctx.beginPath(); ctx.moveTo(-100, 0); ctx.lineTo(-100, -260); ctx.arc(0, -260, 100, PI, 0); ctx.lineTo(100, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); const o = clamp(open == null ? 1 : open, 0, 1); ctx.fillStyle = '#9C6B3E'; ctx.fillRect(-100, -300, 200 * (1 - o) * 0.5, 300); ctx.fillRect(100 - 200 * (1 - o) * 0.5, -300, 200 * (1 - o) * 0.5, 300); if (label) { ctx.fillStyle = RED; roundRect(ctx, -110, -470, 220, 76, 18); ctx.fill(); ctx.stroke(); text(ctx, label, 0, -430, { size: 46, weight: 700, color: P.white }); } ctx.restore(); }
+  // Janus: one head, two faces (one looks left = back, one looks right = forward), on a stone base
+  function janus(ctx, x, y, s, t, look) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    ctx.fillStyle = STONE2; ctx.strokeStyle = P.ink; ctx.lineWidth = 7; roundRect(ctx, -130, -10, 260, 120, 16); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = STONE; ctx.beginPath(); ctx.moveTo(-90, -10); ctx.lineTo(-70, -110); ctx.lineTo(70, -110); ctx.lineTo(90, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // head: two profile faces joined at the back of the head, one facing left (back), one facing right (forward)
+    for (const sd of [-1, 1]) {
+      const lk = sd < 0 ? look[0] : look[1];
+      ctx.save(); ctx.scale(sd * 1.3, 1);
+      ctx.beginPath(); ctx.moveTo(0, -400); ctx.quadraticCurveTo(110, -400, 118, -300); ctx.lineTo(160, -250); ctx.lineTo(122, -236); ctx.quadraticCurveTo(130, -200, 112, -180); ctx.quadraticCurveTo(120, -150, 90, -130); ctx.quadraticCurveTo(40, -110, 0, -110); ctx.closePath();
+      ctx.fillStyle = STONE; ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.stroke();
+      circle(ctx, 80, -290, 15, P.white, P.ink, 5); circle(ctx, 84 + 3 * lk, -290, 7, P.ink);
+      ctx.beginPath(); ctx.moveTo(98, -196); ctx.quadraticCurveTo(110, -186, 104, -176); ctx.stroke();
+      ctx.fillStyle = '#4CAF50'; for (let i = 0; i < 4; i++) { ctx.save(); ctx.translate(20 + i * 26, -392 + i * 8); ctx.rotate(0.6 + i * 0.25); ctx.beginPath(); ctx.ellipse(0, 0, 9, 20, 0, 0, TAU); ctx.fill(); ctx.lineWidth = 3; ctx.stroke(); ctx.restore(); }
+      ctx.restore();
+    }
+    ctx.strokeStyle = STONE2; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(0, -396); ctx.lineTo(0, -114); ctx.stroke();
+    ctx.restore();
+  }
+  // a tall stack of calendar pages (the 445-day year)
+  function pageStack(ctx, x, y, h, t) { ctx.save(); const n = Math.round(h / 14); for (let i = 0; i < n; i++) { const yy = y - i * 14, wob = Math.sin(t * 2 + i * 0.4) * (i * 0.25); ctx.fillStyle = i % 2 ? '#FFFFFF' : '#F5F0E6'; ctx.strokeStyle = P.ink; ctx.lineWidth = 3; ctx.fillRect(x - 130 + wob, yy - 14, 260, 14); ctx.strokeRect(x - 130 + wob, yy - 14, 260, 14); } if (n > 0) { const top = y - n * 14; ctx.fillStyle = RED; ctx.fillRect(x - 130 + Math.sin(t * 2 + n * 0.4) * n * 0.25, top - 26, 260, 26); ctx.strokeRect(x - 130 + Math.sin(t * 2 + n * 0.4) * n * 0.25, top - 26, 260, 26); } ctx.restore(); }
+  // a small globe with confetti and party poppers
+  function partyEarth(ctx, x, y, r, t, a) { if (a <= 0) return; ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); earth(ctx, x, y, r); const cols = ['#FF8FB1', GOLD, '#8CE99A', '#74C0FC', '#B197FC']; for (let i = 0; i < 16; i++) { const an = i * TAU / 16 + t * 0.3, rr = r + 50 + 16 * Math.sin(t * 3 + i); ctx.save(); ctx.translate(x + Math.cos(an) * rr, y + Math.sin(an) * rr); ctx.rotate(an + t); ctx.fillStyle = cols[i % 5]; ctx.fillRect(-10, -5, 20, 10); ctx.restore(); } ctx.restore(); }
+  // the try-at-home pieces: a chair (the Sun), a ball (the Earth), a sticky note (the starting line)
+  function chair(ctx, x, y, s) { ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.strokeStyle = P.ink; ctx.lineWidth = 7; ctx.fillStyle = '#C8874E'; ctx.fillRect(-90, -150, 180, 30); ctx.strokeRect(-90, -150, 180, 30); ctx.fillRect(-90, -340, 26, 190); ctx.strokeRect(-90, -340, 26, 190); ctx.fillRect(64, -340, 26, 190); ctx.strokeRect(64, -340, 26, 190); ctx.fillRect(-90, -340, 180, 40); ctx.strokeRect(-90, -340, 180, 40); ctx.fillRect(-84, -120, 20, 120); ctx.strokeRect(-84, -120, 20, 120); ctx.fillRect(64, -120, 20, 120); ctx.strokeRect(64, -120, 20, 120); ctx.restore(); }
+  function note(ctx, x, y, s, rot) { ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.scale(s, s); ctx.fillStyle = '#FFE066'; ctx.strokeStyle = P.ink; ctx.lineWidth = 5; ctx.fillRect(-40, -40, 80, 80); ctx.strokeRect(-40, -40, 80, 80); ctx.fillStyle = RED; ctx.beginPath(); ctx.moveTo(-14, -26); ctx.lineTo(-14, 24); ctx.moveTo(-14, -26); ctx.lineTo(22, -14); ctx.lineTo(-14, -2); ctx.strokeStyle = RED; ctx.lineWidth = 6; ctx.stroke(); ctx.restore(); }
+  function room(ctx) { ctx.fillStyle = '#FFF1DE'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#E6CFAE'; ctx.fillRect(0, 640, W, H - 640); ctx.strokeStyle = '#D2B48C'; ctx.lineWidth = 4; for (let i = 0; i < 12; i++) { ctx.beginPath(); ctx.moveTo(i * 180, 640); ctx.lineTo(i * 180 - 300, H); ctx.stroke(); } }
+
+  // ======================= SCENES =======================
+  // New Year's Eve at Curie's window: the countdown, then the fireworks; the calendar flips to JAN 1 on "wonder"
+  function eveScene(ctx, t, Lt) {
+    nightSky(ctx, t); city(ctx);
+    const happy = Lt.chunk('eve', 'happy new');
+    fireworks(ctx, t, happy, seg(t, happy, happy + 0.4));
+    // the room frame (a big window) and the floor
+    ctx.fillStyle = '#5B4B8A'; ctx.fillRect(0, 0, W, 60); ctx.fillRect(0, 0, 80, H); ctx.fillRect(W - 80, 0, 80, H); ctx.fillStyle = '#7A5C9E'; ctx.fillRect(0, 700, W, H - 700); ctx.strokeStyle = P.ink; ctx.lineWidth = 8; ctx.strokeRect(80, 60, W - 160, 640);
+    // clock: 11:59 creeping to midnight during the countdown
+    const cd = seg(t, Lt.chunk('eve', 'three'), happy, E.inOut); clock(ctx, 1640, 200, 95, lerp(1.2, 0, cd));
+    // countdown numbers
+    const nums = [['3', 'three'], ['2', 'two'], ['1', 'one']];
+    nums.forEach(([n, w], i) => { const t0 = Lt.chunk('eve', w) + (w === 'two' ? 0 : 0), pIn = seg(t, t0, t0 + 0.35), nxt = i < 2 ? Lt.chunk('eve', nums[i + 1][1]) : happy, pOut = seg(t, nxt, nxt + 0.25); if (pIn > 0 && pOut < 1) pop(ctx, 1000, 360, pIn * (1 - pOut), () => text(ctx, n, 1000, 360, { size: 260, weight: 700, color: GOLD, stroke: P.ink, strokeWidth: 16 })); });
+    stk(ctx, 'Happy New Year!', 1060, 250, Lt.cwin('eve', 'happy new', 0.6), Lt.win('wonder', 0, 0.3), { bg: '#FF8FB1', size: 96, rot: -0.04 });
+    // the calendar on the wall: DEC 31 -> JAN 1 (the page flips on "January 1st" in 'wonder')
+    const flip = Lt.cwin('wonder', 'why does the new year', 0.6, E.inOut, 0.6);
+    calPage(ctx, 330, 560, 0.9, { month: flip < 0.5 ? 'DEC' : 'JAN', day: flip < 0.5 ? 31 : 1, color: flip < 0.5 ? '#3B82C4' : RED, rot: flip > 0 && flip < 1 ? Math.sin(flip * PI) * 0.25 : 0 });
+    // Curie with a party hat, a blower
+    const cheer = Lt.cafter('eve', 'happy new'), wonder = Lt.after('wonder');
+    const jump = cheer && !wonder ? Math.abs(Math.sin((t - happy) * 6)) * 30 * (1 - seg(t, happy + 1.6, happy + 2.2)) : 0;
+    L.pip(ctx, { x: 760, y: 640 - jump, s: 1.15, t, mood: wonder ? (Lt.cafter('wonder', 'who picked') ? 'think' : 'talk') : cheer ? 'wow' : 'talk', armR: cheer && !wonder ? -1.3 + 0.3 * Math.sin(t * 8) : -0.4, armL: cheer && !wonder ? -1.3 - 0.3 * Math.sin(t * 8) : 0.6, lookX: wonder ? -0.8 : 0.5, lookY: -0.3, bulb: cheer ? 1 : 0.3 });
+    partyHat(ctx, 745, 640 - jump - 112 * 1.15, 0.7, -0.2);
+    if (wonder) L.questionMark(ctx, 1000, 300, 1 + 0.08 * Math.sin(t * 3), t);
+    stk(ctx, 'Who picked this day?', 1150, 520, Lt.cwin('wonder', 'who picked', 0.5), 0, { bg: P.sun, size: 64, rot: 0.03 });
+  }
+  // the silly guesses (thought bubbles)
+  function guessScene(ctx, t, Lt) {
+    L.sky(ctx, { top: '#BFE3FF', bottom: '#F3FAFF' }); L.ground(ctx, 800, '#9ED89A');
+    L.pip(ctx, { x: 420, y: 680, s: 1.2, t, mood: Lt.cafter('guess', 'silly me') ? 'wink' : Lt.cafter('guess', 'ding') ? 'wow' : 'think', armR: -0.5, armL: 0.6, lookX: 0.8, lookY: -0.5, bulb: Lt.cafter('guess', "let's find") ? 1 : 0.2 });
+    const b1 = Lt.cwin('guess', 'run out of pages', 0.5, E.outBack), b2 = Lt.cwin('guess', 'ring a giant bell', 0.5, E.outBack);
+    // bubble 1: an empty calendar, pages flying away
+    pop(ctx, 1000, 330, b1 * (1 - 0.35 * b2), () => {
+      L.thoughtBubble ? L.thoughtBubble(ctx, 1000, 330, 1.05) : null;
+      ctx.save(); ctx.fillStyle = P.white; ctx.strokeStyle = P.ink; ctx.lineWidth = 6; ctx.beginPath(); ctx.ellipse(1000, 330, 300, 200, 0, 0, TAU); ctx.fill(); ctx.stroke(); ctx.restore();
+      calPage(ctx, 960, 470, 0.85, { month: 'DEC', blank: true, color: '#3B82C4' });
+      const r = L.rng(3); for (let i = 0; i < 5; i++) { const f = ((t * 0.5 + i / 5) % 1); ctx.save(); ctx.translate(1060 + f * 160 + r() * 30, 320 - f * 150 + i * 6); ctx.rotate(f * 3 + i); ctx.fillStyle = P.white; ctx.strokeStyle = P.ink; ctx.lineWidth = 3; ctx.fillRect(-26, -32, 52, 64); ctx.strokeRect(-26, -32, 52, 64); ctx.restore(); }
+    });
+    // bubble 2: the Sun ringing a giant bell
+    pop(ctx, 1460, 420, b2, () => {
+      ctx.save(); ctx.fillStyle = P.white; ctx.strokeStyle = P.ink; ctx.lineWidth = 6; ctx.beginPath(); ctx.ellipse(1460, 420, 300, 230, 0, 0, TAU); ctx.fill(); ctx.stroke(); ctx.restore();
+      const ring = Lt.cafter('guess', 'ding') ? Math.sin((t - Lt.chunk('guess', 'ding')) * 10) * 0.35 * Math.max(0, 1 - (t - Lt.chunk('guess', 'ding')) / 2.5) : Math.sin(t * 2) * 0.05;
+      bell(ctx, 1540, 300, 1.0, ring); L.sun(ctx, 1340, 440, 80, t);
+      ctx.strokeStyle = P.ink; ctx.lineWidth = 8; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(1400, 420); ctx.lineTo(1500, 360 + ring * 40); ctx.stroke();
+    });
+    stk(ctx, 'Ding-dong!', 1460, 720, Lt.cwin('guess', 'ding', 0.4), Lt.cwin('guess', 'silly me', 0.3), { bg: GOLD, size: 80, rot: 0.06 });
+    stk(ctx, "Let's find out!", 1260, 720, Lt.cwin('guess', "let's find", 0.5), 0, { bg: P.pink, size: 80, rot: -0.04 });
+  }
+  // a year = one trip around the Sun
+  function yearScene(ctx, t, Lt) {
+    space(ctx, t); const sa = Lt.cwin('year', 'our earth travels', 0.6);
+    orbit(ctx, t, { alpha: sa, months: 0 });
+    sunBig(ctx, t, OR.cx, OR.cy, 120);
+    const lap = seg(t, Lt.chunk('year', 'one whole trip'), Lt.chunk('year', "that's one year") + 0.3, E.inOut);
+    const pre = seg(t, Lt.chunk('year', 'our earth travels'), Lt.chunk('year', 'one whole trip'), E.inOut) * 0.0;
+    const q = tripPos(0, lap + pre); earth(ctx, q.x, q.y, 52);
+    // a trail behind the Earth
+    if (lap > 0) { ctx.save(); ctx.strokeStyle = GOLD; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.beginPath(); ctx.ellipse(OR.cx, OR.cy, OR.rx, OR.ry, 0, mAng(0) - lap * TAU, mAng(0), false); ctx.stroke(); ctx.restore(); }
+    counter(ctx, 1640, 160, 365 * lap, Lt.cwin('year', 'one whole trip', 0.4), 'day');
+    stk(ctx, 'What is a year?', 960, 110, Lt.win('year', 0.1, 0.5), Lt.cwin('year', 'one whole trip', 0.3), { bg: P.sun, size: 72 });
+    stk(ctx, 'about 365 days', 960, 110, Lt.cwin('year', 'one whole trip', 0.5, null, 0.5), Lt.cwin('year', "that's one year", 0.3), { bg: P.white, size: 68 });
+    stk(ctx, '1 YEAR!', 960, 110, Lt.cwin('year', "that's one year", 0.5), 0, { bg: '#8CE99A', size: 96, rot: -0.04 });
+    L.pip(ctx, { x: 230, y: 640, s: 0.75, t, mood: lap >= 1 ? 'wow' : 'talk', armR: -0.7, armL: 0.6, lookX: 0.8, lookY: -0.3 });
+  }
+  // a circle has no beginning: pick a starting line
+  function startScene(ctx, t, Lt) {
+    space(ctx, t);
+    const glow = Lt.cwin('circle', 'no beginning', 0.8) * (1 - Lt.cwin('circle', 'we have to pick', 0.5));
+    orbit(ctx, t, { glow, months: 0 });
+    sunBig(ctx, t, OR.cx, OR.cy, 120);
+    const q = tripPos(0, 0.25 + 0.04 * Math.sin(t * 0.8)); earth(ctx, q.x, q.y, 52);
+    const qm = Lt.cwin('circle', 'where does the trip', 0.5) * (1 - Lt.cwin('circle', 'we have to pick', 0.4));
+    if (qm > 0) [[0.3, 0], [2.2, 0.2], [4.0, 0.4]].forEach(([a, d]) => { const pp = oPos(a); ctx.save(); ctx.globalAlpha = clamp(qm, 0, 1); L.questionMark(ctx, pp.x, pp.y - 40, 0.7 + 0.06 * Math.sin(t * 3 + d * 9), t); ctx.restore(); });
+    const tr = Lt.cwin('circle', 'like on a running', 0.6, E.outBack);
+    if (tr > 0) { ctx.save(); ctx.globalAlpha = clamp(tr, 0, 1); ctx.fillStyle = 'rgba(255,255,255,0.92)'; roundRect(ctx, 1330, 560, 520, 250, 30); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 6; ctx.stroke(); track(ctx, 1590, 680, 0.7 * E.outBack(clamp(tr, 0, 1)), t, (t * 0.35) % 1); ctx.restore(); }
+    flag(ctx, mAng(0), Lt.cwin('circle', 'we have to pick', 0.6, null, 0.4), 'start!', RED);
+    stk(ctx, 'no beginning, no end', 960, 110, Lt.cwin('circle', 'no beginning', 0.5), Lt.cwin('circle', 'we have to pick', 0.3), { bg: P.white, size: 64 });
+    stk(ctx, 'a starting line!', 960, 110, Lt.cwin('circle', 'we have to pick', 0.5, null, 0.6), 0, { bg: P.sun, size: 76 });
+    L.pip(ctx, { x: 230, y: 640, s: 0.75, t, mood: qm > 0.5 ? 'think' : 'talk', armR: -0.7, armL: 0.6, lookX: 0.8, lookY: -0.3 });
+  }
+  // Rome: the year started in March; then the leaders started on 1 January
+  function romeScene(ctx, t, Lt) {
+    const spring = Lt.cwin('rome1', 'started in march', 0.8) * (1 - Lt.cwin('rome2', 'later', 0.6));
+    romeBg(ctx, t, spring);
+    const cal = Lt.cwin('rome1', 'started in march', 0.6);
+    const jan = Lt.cafter('rome2', 'first of january', 0.3);
+    if (!Lt.after('rome2')) pop(ctx, 640, 520, cal, () => calPage(ctx, 640, 520, 0.9, { month: 'MAR', day: 1, color: '#69DB7C' }));
+    // two Roman leaders walk to the door marked JAN 1
+    if (Lt.after('rome2')) {
+      const d = Lt.cwin('rome2', 'later', 0.6, E.outBack); doorway(ctx, 1250, 760, 0.95 * Math.max(0.01, E.outBack(clamp(d, 0, 1))), 'JAN 1', Lt.cwin('rome2', 'new jobs', 1.0));
+      const walk = seg(t, Lt.chunk('rome2', 'new jobs'), Lt.chunk('rome2', 'new jobs') + 2.4, E.inOut);
+      roman(ctx, lerp(500, 1150, walk), 780, 0.95, t, { color: '#B0413E', ph: 0 });
+      roman(ctx, lerp(320, 1320, walk) - (walk > 0.9 ? 0 : 0), 790, 0.95, t, { color: '#3B5BA8', ph: 1.3, flip: walk > 0.98 });
+      stk(ctx, 'a fresh start!', 1250, 120, Lt.cwin('rome2', 'fresh start', 0.5), 0, { bg: P.sun, size: 72 });
+    }
+    stk(ctx, 'ROME, long ago', 560, 120, Lt.cwin('rome1', 'in a city called', 0.5), Lt.cwin('rome1', 'started in march', 0.3), { bg: P.white, size: 72 });
+    stk(ctx, 'New Year in spring!', 560, 120, Lt.cwin('rome1', 'started in march', 0.5, null, 0.4), Lt.win('rome2', 0, 0.3), { bg: '#8CE99A', size: 68 });
+    L.pip(ctx, { x: 200, y: 680, s: 0.8, t, mood: jan ? 'wow' : 'talk', armR: -0.5, armL: 0.6, lookX: 0.9, lookY: -0.2 });
+  }
+  // Julius Caesar's sun calendar, then the 445-day year
+  function caesarScene(ctx, t, Lt) {
+    romeBg(ctx, t, 0);
+    const sc = Lt.cwin('caesar', 'made a new calendar', 1.4, E.inOut, 0.2);
+    roman(ctx, 860, 780, 1.15, t, { laurel: true, color: '#7B3FA0', scroll: sc, armUp: Lt.cafter('caesar', 'started the year'), wave: Lt.cafter('caesar', 'started the year') });
+    stk(ctx, 'more than 2,000 years ago', 960, 110, Lt.win('caesar', 0.1, 0.5), Lt.cwin('caesar', 'made a new calendar', 0.3), { bg: P.white, size: 62 });
+    stk(ctx, 'a calendar that follows the Sun', 960, 110, Lt.cwin('caesar', 'made a new calendar', 0.5, null, 0.5), Lt.cwin('caesar', 'started the year', 0.3), { bg: P.sun, size: 58 });
+    stk(ctx, 'New Year: JANUARY 1!', 960, 110, Lt.cwin('caesar', 'started the year', 0.5, null, 0.4), 0, { bg: '#FF8FB1', size: 72, rot: -0.03 });
+    pop(ctx, 1500, 600, Lt.cwin('caesar', 'started the year', 0.5, null, 0.6), () => calPage(ctx, 1500, 600, 1.0, { month: 'JAN', day: 1 }));
+    L.pip(ctx, { x: 240, y: 680, s: 0.8, t, mood: Lt.cafter('caesar', 'started the year') ? 'wow' : 'talk', armR: -0.5, armL: 0.6, lookX: 0.9, lookY: -0.2 });
+  }
+  // Janus at a doorway: back to the old year, forward to the new
+  function janusScene(ctx, t, Lt) {
+    L.sky(ctx, { top: '#8FD0FF', bottom: '#E9F7FF' }); L.ground(ctx, 780, '#C9B98C');
+    const ja = Lt.cwin('janus', 'named after janus', 0.6, E.outBack);
+    doorway(ctx, 960, 780, 1.0, null, 1);
+    pop(ctx, 960, 700, ja, () => janus(ctx, 960, 700, 1.0, t, [Lt.cafter('janus', 'one looking back') ? 1 : 0, Lt.cafter('janus', 'one looking forward') ? 1 : 0]));
+    const back = Lt.cwin('janus', 'one looking back', 0.6), fwd = Lt.cwin('janus', 'one looking forward', 0.6);
+    if (back > 0) { ctx.save(); ctx.globalAlpha = clamp(back, 0, 1); L.arrow(ctx, 760, 420, 560, 420, '#3B82C4', 16); calPage(ctx, 420, 560, 0.75, { month: 'DEC', day: 31, color: '#3B82C4' }); text(ctx, 'old year', 420, 620, { size: 46, weight: 700, color: P.ink }); ctx.restore(); }
+    if (fwd > 0) { ctx.save(); ctx.globalAlpha = clamp(fwd, 0, 1); L.arrow(ctx, 1160, 420, 1360, 420, RED, 16); calPage(ctx, 1500, 560, 0.75, { month: 'JAN', day: 1 }); text(ctx, 'new year', 1500, 620, { size: 46, weight: 700, color: P.ink }); L.sparkles(ctx, 1500, 420, t, 7, 6, 120); ctx.restore(); }
+    stk(ctx, 'JANUS', 960, 110, ja, Lt.cwin('janus', 'he had two faces', 0.3), { bg: P.sun, size: 84 });
+    stk(ctx, 'two faces!', 960, 110, Lt.cwin('janus', 'he had two faces', 0.5, null, 0.4), 0, { bg: P.pink, size: 80 });
+    stk(ctx, 'god of doorways', 1540, 230, Lt.cwin('janus', 'god of doorways', 0.5), Lt.cwin('janus', 'one looking back', 0.3), { bg: P.white, size: 54 });
+    L.pip(ctx, { x: 200, y: 690, s: 0.75, t, mood: fwd > 0.5 ? 'wow' : 'talk', armR: -0.6, armL: 0.6, lookX: 0.9, lookY: -0.3 });
+  }
+  // today: most of the world
+  function todayScene(ctx, t, Lt) {
+    space(ctx, t);
+    const a = Lt.win('today', 0.1, 0.8);
+    partyEarth(ctx, 960, 430, 230, t, a);
+    const cel = Lt.cwin('today', 'so lots of us', 0.5);
+    if (cel > 0) fireworks(ctx, t, Lt.chunk('today', 'so lots of us'), cel);
+    pop(ctx, 1550, 640, Lt.cwin('today', 'starts on january', 0.5), () => calPage(ctx, 1550, 640, 0.85, { month: 'JAN', day: 1 }));
+    stk(ctx, 'most of the world', 960, 110, Lt.win('today', 0.2, 0.5), Lt.cwin('today', 'so lots of us', 0.3), { bg: P.white, size: 68 });
+    stk(ctx, 'together!', 960, 110, Lt.cwin('today', 'so lots of us', 0.5, null, 0.5), 0, { bg: '#8CE99A', size: 84 });
+    L.pip(ctx, { x: 300, y: 660, s: 0.8, t, mood: cel > 0.5 ? 'wow' : 'talk', armR: -1.0, armL: cel > 0.5 ? -1.0 : 0.6, lookX: 0.8, lookY: -0.3 });
+  }
+  // the check: move the starting line; one whole trip is still one year
+  function testScene(ctx, t, Lt) {
+    space(ctx, t);
+    orbit(ctx, t, { months: Lt.win('test', 0.2, 0.6) });
+    sunBig(ctx, t, OR.cx, OR.cy, 110);
+    const aIn = Lt.chunk('test', 'start in january'), bIn = Lt.chunk('test', 'or start in april'), done = Lt.chunk('test', 'one whole trip');
+    const lapA = seg(t, aIn + 0.3, bIn - 0.1, E.inOut), lapB = seg(t, bIn + 0.4, done + 1.0, E.inOut);
+    const useB = t >= bIn;
+    const m0 = useB ? 3 : 0, lap = useB ? lapB : lapA;
+    flag(ctx, mAng(0), Lt.cwin('test', 'start in january', 0.5) * (1 - seg(t, bIn, bIn + 0.3)), 'start', RED);
+    flag(ctx, mAng(3), seg(t, bIn, bIn + 0.5), 'start', '#4DABF7');
+    if (lap > 0) { ctx.save(); ctx.strokeStyle = useB ? '#4DABF7' : GOLD; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.beginPath(); ctx.ellipse(OR.cx, OR.cy, OR.rx, OR.ry, 0, mAng(m0) - lap * TAU, mAng(m0), false); ctx.stroke(); ctx.restore(); }
+    const q = tripPos(t < aIn ? 0 : m0, t < aIn ? 0 : lap); earth(ctx, q.x, q.y, 46);
+    counter(ctx, 1660, 150, 365 * lap, Lt.cwin('test', 'start in january', 0.4), 'day');
+    stk(ctx, 'Scientists check it!', 960, 110, Lt.win('test', 0.1, 0.5), Lt.cwin('test', 'start in january', 0.3), { bg: P.blue, color: P.white, size: 64 });
+    stk(ctx, 'still 1 year!', 960, 110, Lt.cwin('test', 'one whole trip', 0.5, null, 0.6), 0, { bg: '#8CE99A', size: 84, rot: -0.03 });
+    L.pip(ctx, { x: 210, y: 650, s: 0.72, t, mood: Lt.cafter('test', 'one whole trip', 0.6) ? 'wow' : Lt.cafter('test', 'does it matter') ? 'think' : 'talk', armR: -0.7, armL: 0.6, lookX: 0.8, lookY: -0.3 });
+  }
+  // more New Years: different starting lines in spring (India)
+  const SPRING = [['Ugadi', 2.55, '#69DB7C', 'ugadi'], ['Puthandu', 3.25, '#FFA94D', 'puthandu'], ['Vishu', 3.45, GOLD, 'vishu'], ['Baisakhi', 3.6, '#B197FC', 'baisakhi']];
+  function indiaScene(ctx, t, Lt) {
+    space(ctx, t);
+    orbit(ctx, t, { months: 1 });
+    sunBig(ctx, t, OR.cx, OR.cy, 110);
+    flag(ctx, mAng(0), 1, 'Jan 1', RED);
+    const lbl = [[-260, -40], [-150, 80], [120, 110], [300, 20]];
+    SPRING.forEach(([name, m, c, needle], i) => {
+      const p = Lt.cwin('india', 'in india', 0.5, null, 0.9 + i * 0.75);
+      flag(ctx, mAng(m), p, '', c);
+      if (p > 0) { const q = oPos(mAng(m)), lx = 1700, ly = 560 + i * 66; ctx.save(); ctx.globalAlpha = clamp(p, 0, 1); ctx.strokeStyle = c; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(lx - 90, ly); ctx.stroke(); L.sticker(ctx, name, lx, ly, p, { bg: c, size: 42, rot: 0 }); ctx.restore(); }
+    });
+    const q = tripPos(0, (t * 0.06) % 1); earth(ctx, q.x, q.y, 40);
+    stk(ctx, 'more than one New Year!', 960, 110, Lt.win('india', 0.1, 0.5), Lt.cwin('india', 'different starting lines', 0.3), { bg: P.sun, size: 64 });
+    stk(ctx, 'same trip around the Sun!', 960, 110, Lt.cwin('india', 'different starting lines', 0.5, null, 0.5), 0, { bg: '#8CE99A', size: 64 });
+    L.pip(ctx, { x: 210, y: 650, s: 0.72, t, mood: Lt.cafter('india', 'different starting lines') ? 'wow' : 'talk', armR: -0.7, armL: 0.6, lookX: 0.8, lookY: -0.3 });
+  }
+  function sayScene(ctx, t, Lt) {
+    nightSky(ctx, t); city(ctx); fireworks(ctx, t, Lt.start('sayit'), 1); L.ground(ctx, 820, '#2F3F6E');
+    L.pip(ctx, { x: 420, y: 680, s: 1.2, t, mood: 'talk', armR: -1.2 + 0.2 * Math.sin(t * 8), armL: -1.2 - 0.2 * Math.sin(t * 8), lookX: 0.4, lookY: -0.3, bulb: 0.8 });
+    partyHat(ctx, 405, 680 - 112 * 1.2 + Math.sin(t * 2.2) * 4 * 1.2, 0.72, -0.2);
+    L.sayItSticker(ctx, 'January 1st is our starting line!', Lt.cwin('sayit', 'january first is', 0.8), t);
+  }
+  // try at home: chair = Sun, ball = Earth, sticky note = the starting line
+  const TRY = { cx: 1180, cy: 640, rx: 420, ry: 100 };
+  function tryScene(ctx, t, Lt) {
+    room(ctx);
+    L.tryBanner(ctx, Lt.win('try1', 0, 0.6)); L.grownUpBadge(ctx, 180, 300, Lt.win('try1', 1.5, 0.6));
+    const ch = Lt.cwin('try1', 'ask a grown-up', 0.5, E.outBack, 1.0), bl = Lt.cwin('try1', 'ask a grown-up', 0.5, E.outBack, 1.8), nt = Lt.cwin('try1', 'ask a grown-up', 0.5, E.outBack, 2.6);
+    pop(ctx, TRY.cx, TRY.cy, ch, () => { chair(ctx, TRY.cx, TRY.cy, 0.9); L.sun(ctx, TRY.cx, TRY.cy - 330, 46, t); });
+    stk(ctx, 'chair = Sun', 1500, 430, Lt.cwin('try1', 'the chair is', 0.5), Lt.cwin('try1', 'the chair is', 0.3, null, 1.0), { bg: P.sun, size: 60 });
+    stk(ctx, 'ball = Earth', 1500, 430, Lt.cwin('try1', 'the chair is', 0.5, null, 1.0), Lt.win('try2', 0, 0.3), { bg: '#74C0FC', size: 60 });
+    const nx = TRY.cx, ny = TRY.cy + TRY.ry; // the note on the floor (front of the circle)
+    const moveN = Lt.cwin('try2', 'move the note', 0.8, E.inOut, 0.3);
+    const nAng = PI / 2 + moveN * PI * 0.75;
+    const npos = { x: TRY.cx + Math.cos(nAng) * TRY.rx, y: TRY.cy + Math.sin(nAng) * TRY.ry };
+    if (Lt.after('try2')) note(ctx, npos.x, npos.y, 0.9, 0.1); else pop(ctx, 600, 560, nt, () => note(ctx, 600, 560, 1.2, -0.1));
+    // the walk: once round, then once round from the new place
+    const w1 = seg(t, Lt.chunk('try2', 'walk the ball'), Lt.chunk('try2', 'move the note') - 0.2, E.inOut);
+    const w2 = seg(t, Lt.chunk('try2', 'move the note') + 1.2, Lt.chunk('try2', 'is the trip') + 0.4, E.inOut);
+    const a0 = Lt.cafter('try2', 'move the note') ? nAng : PI / 2, f = Lt.cafter('try2', 'move the note') ? w2 : w1;
+    if (Lt.after('try2')) { ctx.save(); ctx.strokeStyle = 'rgba(80,60,40,0.35)'; ctx.lineWidth = 6; ctx.setLineDash([16, 14]); ctx.beginPath(); ctx.ellipse(TRY.cx, TRY.cy, TRY.rx, TRY.ry, 0, 0, TAU); ctx.stroke(); ctx.restore(); const a = a0 - f * TAU, bx = TRY.cx + Math.cos(a) * TRY.rx, by = TRY.cy + Math.sin(a) * TRY.ry - 40; earth(ctx, bx, by, 40); }
+    else pop(ctx, 900, 560, bl, () => earth(ctx, 900, 560, 50));
+    stk(ctx, 'one year!', 1500, 430, Lt.cwin('try2', "that's one year", 0.5), Lt.cwin('try2', 'move the note', 0.3), { bg: '#8CE99A', size: 72 });
+    stk(ctx, 'Is the trip any shorter?', 1570, 470, Lt.cwin('try2', 'is the trip', 0.5), 0, { bg: P.sun, size: 64 });
+    L.pip(ctx, { x: 420, y: 780, s: 0.72, t, mood: Lt.cafter('try2', 'is the trip') ? 'think' : 'talk', armR: -0.4, armL: 0.6, lookX: 0.8, lookY: -0.2 });
+  }
+  // the outro, with the phrase box sized to fit (as in Episode 18)
+  function outro(ctx, t, Lt, phrase) {
+    L.sky(ctx, { top: '#5FB8FF', bottom: '#CDEBFF' }); L.confetti(ctx, t, 32, 70); L.ground(ctx, 860);
+    L.pip(ctx, { x: 560, y: 720, s: 1.4, t, mood: Lt.cafter('bye', 'bye-bye') ? 'happy' : 'talk', armR: -1.1 + Math.sin(t * 8) * 0.35, armL: 0.6 });
+    partyHat(ctx, 542, 720 - 112 * 1.4 + Math.sin(t * 2.2) * 4 * 1.4, 0.85, -0.2);
+    const lp = Lt.win('bye', 0, 0.6, E.outBack); ctx.save(); ctx.translate(1380, 340); ctx.scale(lp, lp); L.logo(ctx, 0, 0, 1, t); ctx.restore();
+    const pp = Lt.cwin('bye', 'remember', 0.6, E.outBack, 0.3);
+    if (pp > 0) { ctx.save(); ctx.translate(1340, 640); ctx.scale(pp, pp); ctx.font = '700 60px Fredoka'; const k = Math.min(1, 980 / ctx.measureText(phrase).width), size = Math.floor(60 * k); ctx.font = '700 ' + size + 'px Fredoka'; const w = ctx.measureText(phrase).width + 90; ctx.fillStyle = P.white; roundRect(ctx, -w / 2, -60, w, 120, 40); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = 8; ctx.stroke(); text(ctx, phrase, 0, 4, { size, weight: 700, color: P.ink }); ctx.restore(); }
+    stk(ctx, 'Happy New Year!', 560, 230, Lt.cwin('bye', 'happy new year', 0.6, E.outBack), Lt.cwin('bye', 'bye-bye', 0.3), { bg: '#FF8FB1', rot: -0.04, size: 80 });
+    const bp = Lt.cwin('bye', 'bye-bye', 0.6, E.outBack); if (bp > 0) L.sticker(ctx, 'Bye-bye!', 1380, 790, bp, { bg: P.sun, rot: 0.05, size: 84 });
+  }
+
+  // ======================= TRY IT 1: ROUND THE SUN (drag the Earth once around) =======================
+  // s.th: the Earth's angle; s.trip: days travelled since the start line (counter-clockwise = forward)
+  const T1 = { hit: 110 };
+  function t1Draw(ctx, s, t) {
+    space(ctx, t); orbit(ctx, t, { months: 1 }); sunBig(ctx, t, OR.cx, OR.cy, 110);
+    flag(ctx, mAng(0), 1, 'start', RED);
+    const f = clamp(s.trip / 365, 0, 1);
+    if (f > 0) { ctx.save(); ctx.strokeStyle = GOLD; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.beginPath(); ctx.ellipse(OR.cx, OR.cy, OR.rx, OR.ry, 0, mAng(0) - f * TAU, mAng(0), false); ctx.stroke(); ctx.restore(); }
+    const q = oPos(s.th); earth(ctx, q.x, q.y, 52);
+    counter(ctx, 1660, 150, Math.min(365, s.trip), 1, 'day');
+    if (s.party > 0) { fireworks(ctx, s.clock, s.partyT, 1); L.sticker(ctx, 'Happy New Year!', 960, 110, 1, { bg: '#FF8FB1', size: 84, rot: -0.03 }); }
+    L.pip(ctx, { x: 200, y: 650, s: 0.7, t, mood: s.party > 0 ? 'wow' : 'happy', armR: s.party > 0 ? -1.2 : -0.6, armL: 0.6, lookX: 0.8, lookY: -0.3 });
+    if (!s.touched) { const bob = Math.sin(t * 4) * 6; text(ctx, 'drag the Earth', q.x + 40, q.y - 120 + bob, { size: 54, weight: 700, color: P.white, stroke: P.ink, strokeWidth: 12 }); L.arrow(ctx, q.x + 90, q.y - 60 + bob, q.x + 260, q.y - 90 + bob, GOLD, 12); }
+  }
+  // ======================= TRY IT 2: PICK A NEW YEAR (tap a starting line, the Earth goes once round) =======================
+  const T2C = [['Jan 1', 0, RED], ['Ugadi', 2.55, '#69DB7C'], ['Puthandu', 3.25, '#FFA94D'], ['Baisakhi', 3.6, '#B197FC']];
+  const T2B = { y: 1000, w: 330, h: 110 };
+  const t2X = i => 960 + (i - 1.5) * 380;
+  function t2Draw(ctx, s, t) {
+    space(ctx, t); orbit(ctx, t, { months: 1 }); sunBig(ctx, t, OR.cx, OR.cy, 110);
+    const sel = s.sel >= 0 ? T2C[s.sel] : null;
+    if (sel) flag(ctx, mAng(sel[1]), 1, sel[0], sel[2]);
+    const f = clamp(s.f, 0, 1), m0 = sel ? sel[1] : 0;
+    if (sel && f > 0) { ctx.save(); ctx.strokeStyle = sel[2]; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.beginPath(); ctx.ellipse(OR.cx, OR.cy, OR.rx, OR.ry, 0, mAng(m0) - f * TAU, mAng(m0), false); ctx.stroke(); ctx.restore(); }
+    const q = tripPos(m0, f); earth(ctx, q.x, q.y, 46);
+    if (sel) counter(ctx, 1660, 150, 365 * f, 1, 'day');
+    T2C.forEach(([name, , c], i) => { const x = t2X(i), on = s.sel === i; ctx.save(); ctx.fillStyle = on ? c : P.white; roundRect(ctx, x - T2B.w / 2, T2B.y - T2B.h / 2 - 80, T2B.w, T2B.h, 30); ctx.fill(); ctx.strokeStyle = P.ink; ctx.lineWidth = on ? 9 : 6; ctx.stroke(); text(ctx, name, x, T2B.y - 80 + 2, { size: 46, weight: 700, color: P.ink }); ctx.restore(); });
+    if (s.done) L.sticker(ctx, 'still 365 days!', 960, 110, 1, { bg: '#8CE99A', size: 76, rot: -0.03 });
+    L.pip(ctx, { x: 200, y: 650, s: 0.7, t, mood: s.done ? 'wow' : 'happy', armR: -0.6, armL: 0.6, lookX: 0.8, lookY: -0.3 });
+    if (s.sel < 0) { const bob = Math.sin(t * 4) * 6; text(ctx, 'tap a New Year', 960, 830 + bob, { size: 54, weight: 700, color: P.white, stroke: P.ink, strokeWidth: 12 }); }
+  }
+
+  L.episodes.ep32 = {
+    id: 'ep32', num: 32, title: 'Why is New Year on January 1st?', short: 'New Year', phrase: 'January 1st is our starting line!',
+    curie: 'rainbow',
+    thumb: {
+      big: 'NEW YEAR', small1: 'Why is', small2: 'on January 1st?',
+      bg: (ctx, t) => { nightSky(ctx, 0.5); city(ctx); [[1250, 260, '#FF8FB1'], [1650, 200, GOLD], [1450, 480, '#8CE99A'], [1780, 520, '#74C0FC']].forEach(([x, y, c]) => burst(ctx, x, y, 0.55, c, 16, 170)); L.ground(ctx, 860, '#2F3F6E'); calPage(ctx, 1500, 840, 1.1, { month: 'JAN', day: 1 }); }
+    },
+    lines: [
+      { id: 'hello', text: "Hello, little scientists! I'm Curie. Welcome to the Little Scientists Club!", say: "Hello, little scientists! I'm *Curie*! Welcome... to the Little Scientists Club!", hold: 0.3 },
+      { id: 'q', text: "Today's big question: why is New Year on January 1st?", say: "Today's big question... Why is New Year on January *first*?", hold: 0.6 },
+      { id: 'eve', text: "It's the last night of December, and I'm staying up late! Three... two... one... Happy New Year!", say: "It's the *last* night of December... and I'm staying up *late*! {pause 0.3}Three! {pause 0.35}Two! {pause 0.35}One! {pause 0.2}Happy New *Year*!", hold: 1.0 },
+      { id: 'wonder', text: 'Wait a minute! Why does the new year start on January 1st? Who picked this day?', say: 'Wait a minute! {pause 0.2}Why does the new year start on January *first*? Who *picked* this day?', hold: 0.5 },
+      { id: 'guess', text: "Did the calendar run out of pages? Did the Sun ring a giant bell? Ding-dong! Silly me. Let's find out!", say: "Did the calendar run out of *pages*? {pause 0.3}Did the Sun ring a *giant* bell? {sfx:ding}Ding-dong! {pause 0.3}Silly me. {pause 0.2}Let's find *out*!", hold: 0.8 },
+      { id: 'year', text: "First, what is a year? Our Earth travels all the way around the Sun. One whole trip takes about 365 days. That's one year!", say: "First... what *is* a year? Our Earth travels *all* the way around the Sun. One whole trip takes about three hundred and sixty-five *days*. That's one *year*!", hold: 0.6 },
+      { id: 'circle', text: 'But a circle has no beginning and no end. So where does the trip start? We have to pick a starting line, like on a running track!', say: 'But a circle has no beginning... and no *end*. So where does the trip *start*? We have to pick a *starting* line... like on a running track!', hold: 0.6 },
+      { id: 'rome1', text: 'Long, long ago, in a city called Rome, the new year started in March, in springtime.', say: 'Long, long ago... in a city called *Rome*... the new year started in *March*, in springtime.', hold: 0.6 },
+      { id: 'rome2', text: "Later, Rome's leaders began their new jobs on the first of January. So January 1st became a fresh start.", say: "Later... Rome's leaders began their new jobs on the first of *January*. So January first became a *fresh* start.", hold: 0.6 },
+      { id: 'caesar', text: 'More than 2,000 years ago, a ruler called Julius Caesar made a new calendar that followed the Sun. It started the year on January 1st!', say: 'More than two thousand years ago... a ruler called Julius *Caesar* made a new calendar that followed the *Sun*. It started the year on January *first*!', hold: 0.6 },
+      { id: 'janus', text: 'January is named after Janus, the Roman god of doorways and beginnings. He had two faces: one looking back at the old year, one looking forward to the new!', say: 'January is named after *Janus*... the Roman god of doorways and beginnings. He had two *faces*! One looking *back* at the old year... one looking *forward* to the new!', hold: 0.8 },
+      { id: 'today', text: 'Today, most of the world uses a calendar that starts on January 1st. So lots of us celebrate together!', say: 'Today, most of the world uses a calendar that starts on January *first*. So lots of us celebrate *together*!', hold: 0.6 },
+      { id: 'test', text: 'Scientists check it! Does it matter where the starting line is? Start in January, or start in April. One whole trip around the Sun is still one year!', say: '{sfx:ding}Scientists *check* it! Does it matter where the starting line is? Start in *January*... or start in *April*... One whole trip around the Sun is *still* one year!', hold: 0.7 },
+      { id: 'india', text: "That's why many families have more than one New Year! In India, Ugadi, Puthandu, Vishu and Baisakhi come in spring. Different starting lines, the same trip!", say: "That's why many families have *more* than one New Year! In India... Oogaadi, Poothaandu, Vishoo and Bysaakhi come in *spring*. Different starting lines... the *same* trip!", hold: 0.9 },
+      { id: 'sayit', text: 'Say it with me: January 1st is our starting line!', say: 'Say it with me... {sfx:ding}January first is our *starting* line! {pause 0.9} {slow}January first... is our starting line!{/slow}', hold: 1.4 },
+      { id: 'try1', text: "Let's try it at home! Ask a grown-up for a chair, a ball and a sticky note. The chair is the Sun, and the ball is the Earth.", say: "{sfx:tada}Let's try it at home! Ask a grown-up for a *chair*, a *ball*, and a sticky *note*. The chair is the Sun, and the ball is the Earth.", hold: 0.4 },
+      { id: 'try2', text: "Stick the note on the floor: your starting line. Walk the ball once around the chair. That's one year! Move the note and go again. Is the trip any shorter?", say: "Stick the note on the floor... your starting line. Walk the ball *once* around the chair. That's one year! Move the note... and go again. {sfx:ding}Is the trip any *shorter*?", hold: 1.6 },
+      { id: 'bye', text: 'Great job, little scientist! Remember: January 1st is our starting line. Happy New Year! See you next time at the Little Scientists Club! Bye-bye!', say: '{sfx:tada}Great job, little scientist! Remember... January first is our starting line. Happy New Year! See you next time, at the Little Scientists Club! {hi}Bye-bye!{/hi}', hold: 1.2 }
+    ],
+    sfx: [
+      { line: 'eve', chunk: 'happy new', offset: 0.75, name: 'tada', vol: 0.8 },
+      { line: 'wonder', chunk: 'why does the new year', offset: 0.6, name: 'whoosh', vol: 0.35 },
+      { line: 'guess', chunk: 'run out of pages', offset: 1.0, name: 'whoosh', vol: 0.4 },
+      { line: 'guess', chunk: 'silly me', offset: 0.0, name: 'boing', vol: 0.5 },
+      { line: 'year', chunk: "that's one year", offset: 0.6, name: 'sparkle', vol: 0.6 },
+      { line: 'circle', chunk: 'we have to pick', offset: 0.6, name: 'pop', vol: 0.5 },
+      { line: 'caesar', chunk: 'started the year', offset: 0.8, name: 'sparkle', vol: 0.5 },
+      { line: 'janus', chunk: 'he had two faces', offset: 0.4, name: 'boing', vol: 0.4 },
+      { line: 'test', chunk: 'one whole trip', offset: 1.0, name: 'sparkle', vol: 0.6 },
+      { line: 'india', chunk: 'different starting lines', offset: 0.5, name: 'sparkle', vol: 0.5 }
+    ],
+    scenes: [
+      { from: 'hello', draw: (ctx, t, Lt) => L.scenes.intro(ctx, t, Lt) },
+      { from: 'q', draw: (ctx, t, Lt) => L.scenes.question(ctx, t, Lt, (c, tt) => { calPage(c, -40, 140, 1.0, { month: 'JAN', day: 1 }); partyHat(c, 140, 40, 0.8, 0.3); }, { word: 'Why?' }) },
+      { from: 'eve', draw: (ctx, t, Lt) => eveScene(ctx, t, Lt) },
+      { from: 'guess', draw: (ctx, t, Lt) => guessScene(ctx, t, Lt) },
+      { from: 'year', draw: (ctx, t, Lt) => yearScene(ctx, t, Lt) },
+      { from: 'circle', transition: 'cut', draw: (ctx, t, Lt) => startScene(ctx, t, Lt) },
+      { from: 'rome1', draw: (ctx, t, Lt) => romeScene(ctx, t, Lt) },
+      { from: 'caesar', transition: 'cut', draw: (ctx, t, Lt) => caesarScene(ctx, t, Lt) },
+      { from: 'janus', draw: (ctx, t, Lt) => janusScene(ctx, t, Lt) },
+      { from: 'today', draw: (ctx, t, Lt) => todayScene(ctx, t, Lt) },
+      { from: 'test', draw: (ctx, t, Lt) => testScene(ctx, t, Lt) },
+      { from: 'india', transition: 'cut', draw: (ctx, t, Lt) => indiaScene(ctx, t, Lt) },
+      { from: 'sayit', draw: (ctx, t, Lt) => sayScene(ctx, t, Lt) },
+      { from: 'try1', draw: (ctx, t, Lt) => tryScene(ctx, t, Lt) },
+      { from: 'bye', draw: (ctx, t, Lt) => outro(ctx, t, Lt, 'January 1st is our starting line!') }
+    ],
+    interactives: [
+      {
+        title: 'Round the Sun',
+        hint: 'Drag the Earth all the way around the Sun, from the starting line. How many days is one trip?',
+        init: s => { s.th = mAng(0); s.trip = 0; s.drag = false; s.touched = false; s.party = 0; s.partyT = 0; s.clock = 0; s.lastCue = ''; s.half = false; },
+        update: (s, dt, cue) => {
+          s.clock += dt;
+          if (s.party > 0) s.party = Math.max(0, s.party - dt / 6);
+          if (!s.half && s.trip >= 180) { s.half = true; if (s.lastCue !== 'half') { s.lastCue = 'half'; cue('half'); } }
+          if (s.trip >= 365 && s.lastCue !== 'year') { s.lastCue = 'year'; s.party = 1; s.partyT = s.clock; cue('year'); }
+        },
+        draw: (ctx, s, t) => t1Draw(ctx, s, t),
+        pointer: (s, type, x, y) => {
+          const q = oPos(s.th);
+          if (type === 'down' && Math.hypot(x - q.x, y - q.y) < T1.hit) { s.drag = true; s.touched = true; if (s.trip >= 365) { s.trip = 0; s.half = false; s.lastCue = ''; } }
+          if (type === 'move' && s.drag) {
+            const a = Math.atan2((y - OR.cy) / OR.ry, (x - OR.cx) / OR.rx);
+            let d = a - s.th; while (d > PI) d -= TAU; while (d < -PI) d += TAU;
+            if (d < 0) { s.trip = Math.min(365, s.trip + (-d) / TAU * 365); s.th = a; }           // forward (counter-clockwise on screen)
+            else if (d < 0.6) { s.trip = Math.max(0, s.trip - d / TAU * 365); s.th = a; }         // a little backward is fine
+            if (s.trip >= 365) { s.th = mAng(0); s.drag = false; }
+          }
+          if (type === 'up') s.drag = false;
+        },
+        cues: { half: 'Halfway round the Sun! Keep going!', year: 'One whole trip! That is one year. Happy New Year!' }
+      },
+      {
+        title: 'Pick a New Year',
+        hint: 'Tap a New Year to put the starting line there. Does one trip take longer from a different start?',
+        init: s => { s.sel = -1; s.f = 0; s.go = false; s.done = false; s.picks = 0; s.lastCue = ''; },
+        update: (s, dt, cue) => {
+          if (s.go) { s.f = Math.min(1, s.f + dt / 5); if (s.f >= 1) { s.go = false; s.done = true; const id = s.picks > 1 ? 'same' : 'trip'; if (s.lastCue !== id + s.picks) { s.lastCue = id + s.picks; cue(id); } } }
+        },
+        draw: (ctx, s, t) => t2Draw(ctx, s, t),
+        pointer: (s, type, x, y) => {
+          if (type !== 'down') return;
+          T2C.forEach((c, i) => { const bx = t2X(i); if (Math.abs(x - bx) < T2B.w / 2 + 10 && Math.abs(y - (T2B.y - 80)) < T2B.h / 2 + 30) { s.sel = i; s.f = 0; s.go = true; s.done = false; s.picks++; if (LSC.sound) LSC.sound.tone(520 + i * 90, 0.2, { vol: 0.2 }); } });
+        },
+        cues: { trip: 'One whole trip around the Sun: 365 days!', same: 'A different starting line, and still 365 days. Still one year!' }
+      }
+    ]
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
 LSC.three.src = ['three.min.js', 'htw.js'];
